@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Unit tests for ai-wrapped scanner (privacy redaction, streak math, JSONL parsing)."""
+import itertools
 import json
 import os
 import shutil
@@ -127,10 +128,26 @@ class TestScan(unittest.TestCase):
                 for max_len in (160, 200):
                     self.assertNotIn("ZZ", scan.scrub(text, max_len))
 
+    def test_story_titles_never_repeat(self):
+        def story(*counts, tool=lambda i: "Codex"):
+            return [(c["title"], f"{c['stat']} {c['desc']}") for c in scan.build_chapters(
+                [{"dt": datetime(2026, 3 * i + 1, 5), "tool": tool(i)} for i, n in enumerate(counts) for _ in range(n)])]
+
+        self.assertEqual(story(4, 36, 365, 604, tool=lambda i: "Codex" if i else "Claude.ai"), [
+            ("Warming Up", "4 sessions, mostly Claude.ai"), ("Liftoff", "36 sessions, now mostly Codex"),
+            ("Going Big", "365 sessions, up from 36"), ("Full Velocity", "604 sessions, up from 365")])
+        self.assertEqual(story(9, 7, 7, 1), [
+            ("Full Velocity", "9 sessions, mostly Codex"), ("Cooling Off", "7 sessions, down from 9"),
+            ("Holding Steady", "7 sessions, same as before"), ("Easing Back", "1 session, down from 7")])
+        for counts in itertools.product((1, 2, 3, 9), repeat=5):  # five weeks: the most cards there can be
+            days = [d for week, n in enumerate(counts) for d in [1 + 7 * week] * n]
+            titles = [c["title"] for c in scan.build_chapters([{"dt": datetime(2026, 12, d), "tool": "Codex"} for d in days])]
+            self.assertEqual((len(titles), len(set(titles))), (5, 5))
+
     def test_archetype_follows_the_numbers(self):
         tools = scan.Counter({"Codex": 5, "Pi": 1})
         self.assertEqual(scan.pick_archetype(1, 2, 50, tools), "The Subagent Commander")
-        self.assertEqual(scan.pick_archetype(2, 1, 50, tools), "The Midnight Builder")
+        self.assertEqual(scan.pick_archetype(2, 1, 50, tools), "The Late-Night Builder")
         self.assertEqual(scan.pick_archetype(2, 1, 5, scan.Counter("abcd")), "The Tool Collector")
         self.assertEqual(scan.pick_archetype(2, 1, 5, tools), "The Codex Regular")
 

@@ -752,7 +752,7 @@ def pick_archetype(main_sessions: int, sub_sessions: int, late_night_pct: float,
     if sub_sessions > main_sessions:
         return "The Subagent Commander"
     if late_night_pct >= 30:
-        return "The Midnight Builder"
+        return "The Late-Night Builder"
     if len(tools) >= 4:
         return "The Tool Collector"
     return f"The {tools.most_common(1)[0][0]} Regular"
@@ -787,13 +787,27 @@ def build_chapters(sessions: list[dict]) -> list[dict]:
     size = {key: sum(tools.values()) for key, tools in best.items()}
     keys = sorted(sorted(size, key=lambda k: size[k], reverse=True)[:5])
     top = max(keys, key=lambda k: size[k])
-    chapters, prev = [], 0
+    chapters, prev, prev_tool = [], 0, ""
+    # Each list is used in order, so no two cards share a title (5 at most, so 4 besides the top one)
+    titles = {
+        "leap": iter(("Liftoff", "Going Big", "Another Leap")),
+        "up": iter(("Picking Up", "Gaining Speed", "Still Climbing")),
+        "same": iter(("Holding Steady", "Same Again", "Steady On", "No Change")),
+        "down": iter(("Cooling Off", "Easing Back", "Quieter Still", "Winding Down")),
+    }
     for key in keys:
-        n = size[key]
-        title = "Full Velocity" if key == top else "Warming Up" if not chapters else "Picking Up" if n > prev else "Holding Steady" if n == prev else "Cooling Off"
-        chapters.append({"period": key[1], "title": title,
-                         "desc": f"{n:,} session{'' if n == 1 else 's'}, mostly {best[key].most_common(1)[0][0]}"})
-        prev = n
+        n, tool = size[key], best[key].most_common(1)[0][0]
+        move = "leap" if n >= 3 * prev else "up" if n > prev else "same" if n == prev else "down"
+        title = "Full Velocity" if key == top else "Warming Up" if not chapters else next(titles[move])
+        if not chapters:
+            note = f"mostly {tool}"
+        elif tool != prev_tool:
+            note = f"now mostly {tool}"
+        else:
+            note = "same as before" if move == "same" else f"{'down' if move == 'down' else 'up'} from {prev:,}"
+        chapters.append({"period": key[1], "title": title, "stat": f"{n:,}",
+                         "desc": f"session{'' if n == 1 else 's'}, {note}"})
+        prev, prev_tool = n, tool
     return chapters
 
 
@@ -958,7 +972,7 @@ def main() -> int:
     data = {
         "year": args.year,
         "archetype": pick_archetype(main_sessions, sub_sessions, late_night_pct, tool_counts),
-        "tagline": f"{total_sessions:,} sessions across {len(tools_list)} AI tools — counted from the logs on my own machine.",
+        "tagline": f"{total_sessions:,} session{'' if total_sessions == 1 else 's'} across {len(tools_list)} AI tool{'' if len(tools_list) == 1 else 's'} — counted from the logs on my own machine.",
         "headline_stats": {
             "total_sessions": total_sessions,
             "main_sessions": main_sessions,
@@ -978,6 +992,7 @@ def main() -> int:
         },
         "tools": tools_list,
         "monthly": monthly_list,
+        "arc_title": "How it escalated" if len(chapters) > 1 and chapters[-1]["title"] == "Full Velocity" else "How it went",
         "arc_chapters": chapters,
         "wild_and_funny_queries": cards,
         "cta": {

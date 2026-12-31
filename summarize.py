@@ -225,6 +225,7 @@ def main() -> int:
     chapters = complete_items(result.get("arc_chapters"), ("period", "title", "desc"))
     if len(chapters) >= 3:
         data["arc_chapters"] = chapters[:5]
+        data["arc_title"] = "How it escalated"
     queries = complete_items(result.get("wild_and_funny_queries"), ("category", "tag", "quote", "sub"))
     if queries:
         data["wild_and_funny_queries"] = queries[:6]

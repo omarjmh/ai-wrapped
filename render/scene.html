@@ -252,13 +252,13 @@ const mos=M.map((m,i)=>mk(`<div class="mo" style="left:${mcx(i)-70}px;top:${YB+1
 const mvs=M.map((m,i)=>mk(`<div class="mv" style="left:${mcx(i)-70}px;top:${chart.top[i]+(i===peak?4:2)}px;${i===peak?`color:${C.a2};font-size:50px;font-weight:900;line-height:66px`:'line-height:38px'}">${fmt(m.total)}</div>`,$('s3')));
 chart.tags.forEach(g=>{g.t=g.i===peak?TPK+.1:mStart[g.i]+mFill(g.i)*.8;g.e=mk(`<div class="tag" style="left:${g.left}px;top:${g.y}px;${g.i===peak?tone(C.a2,C.on2):''}">${esc(g.m.milestone)}</div>`,$('s3'))});
 // 4 arc
-$('s4').innerHTML=`<div class="abs h mask" style="left:${L-5}px;top:92px;font-size:132px"><span id="t4">How it escalated</span></div>`;
+$('s4').innerHTML=`<div class="abs h mask" style="left:${L-5}px;top:92px;font-size:132px"><span id="t4">${esc(D.arc_title||'How it escalated')}</span></div>`;
 const AC=[C.a1,C.a3,C.a4,C.ink,C.a2], onC=c=>contrast(c,'#FFFFFF')>=3.3?'#FFFFFF':'#0A0A0A';
 const sts=D.arc_chapters.map((c,i)=>{const last=i===nA-1,a=last?C.a2:AC[i%4],s=T.arc+.3+i*.5,x=aX(i),y=aTop(i),bg=last?C.a2:C.card,ink=last?'#0A0A0A':C.cardInk;
   const parts=c.desc.split(' · '),desc=parts.length>2?parts.map(x=>`<div>${keep(x)}</div>`).join(''):keep(c.desc);
   return{s,nd:mk(`<div class="abs" style="left:${x+AW/2-19}px;top:${AY(x+AW/2)-19}px;width:38px;height:38px;border-radius:50%;background:${C.paper};border:10px solid ${a}"></div>`,$('s4')),
-   e:mk(`<div class="card st" style="left:${x}px;top:${y}px;width:${AW}px;height:354px;background:${bg};color:${ink};box-shadow:inset 0 0 0 3px ${last?C.a2:C.cardInk}"><div class="pill mono" style="${last?tone('#0A0A0A','#FFFFFF'):tone(a,a===C.ink?C.paper:onC(a))}">${esc(c.period)}</div><div class="tt">${keep(c.title)}</div><div class="d">${desc}</div></div>`,$('s4'))}});
-measured(()=>sts.forEach(({e})=>{const a=e.querySelector('.tt'),b=e.querySelector('.d');for(let f=38;f>24&&(b.offsetTop+b.offsetHeight>332||a.scrollWidth>a.clientWidth+1);f--){a.style.fontSize=f+'px';b.style.fontSize=Math.min(28,f-8)+'px'}}));
+   e:mk(`<div class="card st" style="left:${x}px;top:${y}px;width:${AW}px;height:354px;background:${bg};color:${ink};box-shadow:inset 0 0 0 3px ${last?C.a2:C.cardInk}"><div class="pill mono" style="${last?tone('#0A0A0A','#FFFFFF'):tone(a,a===C.ink?C.paper:onC(a))}">${esc(c.period)}</div><div class="tt">${keep(c.title)}</div>${c.stat?`<div><span class="num sn" style="font-size:100px;margin:6px 0 20px -4px">${esc(c.stat)}</span></div>`:''}<div class="d">${desc}</div></div>`,$('s4'))}});
+measured(()=>sts.forEach(({e})=>{const sn=e.querySelector('.sn');if(sn)fit(sn,AW-68);const a=e.querySelector('.tt'),b=e.querySelector('.d');for(let f=38;f>24&&(b.offsetTop+b.offsetHeight>332||a.scrollWidth>a.clientWidth+1);f--){a.style.fontSize=f+'px';b.style.fontSize=Math.min(28,f-8)+'px'}}));
 // 5 archetype: break the title into the lines that let it be set largest, never ending a line on "of", "a", "the"
 const aLines=(()=>{const w=D.archetype.split(' '),x=document.createElement('canvas').getContext('2d');x.font=`900 100px ${FONT}`;x.letterSpacing='-4px';let best=null;
   for(let b=0;b<1<<Math.min(12,w.length-1);b++){const ln=[[w[0]]];for(let i=1;i<w.length;i++)(b>>(i-1)&1)?ln.push([w[i]]):ln[ln.length-1].push(w[i]);if(ln.length>4)continue;
