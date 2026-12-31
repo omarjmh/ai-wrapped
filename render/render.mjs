@@ -114,12 +114,17 @@ if (mode !== 'full') {
   console.log('wrote QA stills to', qaDir);
 } else {
   const cues = await p0.evaluate(() => CUES);
-  const cuesPath = path.join(outDir, 'cues.json');
+  // Everything temporary goes in our own folder; never touch files already in --out-dir
+  const tmp = fs.mkdtempSync(path.join(outDir, '.render-'));
+  process.on('exit', () => {
+    if (!o['keep-frames']) fs.rmSync(tmp, { recursive: true, force: true });
+  });
+  const cuesPath = path.join(tmp, 'cues.json');
   fs.writeFileSync(cuesPath, JSON.stringify(cues));
 
   // Synthesize soundtrack (gracefully falls back to silent track if numpy is missing)
-  const raw = path.join(outDir, 'audio_raw.wav');
-  const wav = path.join(outDir, 'audio.wav');
+  const raw = path.join(tmp, 'audio_raw.wav');
+  const wav = path.join(tmp, 'audio.wav');
   const audioRun = spawnSync('python3', [path.join(dir, 'audio.py'), '--cues', cuesPath, '--out', raw], { encoding: 'utf8' });
   let hasAudio = false;
   if (!audioRun.error && audioRun.status === 0 && fs.existsSync(raw)) {
@@ -135,14 +140,12 @@ if (mode !== 'full') {
       ]);
       hasAudio = true;
     }
-    fs.rmSync(raw, { force: true });
   } else {
     console.warn('Note: soundtrack skipped (install numpy for synthesized audio). Rendering silent video.');
     if (audioRun.stderr) console.warn(audioRun.stderr.trim());
   }
 
-  const fr = path.join(outDir, 'frames');
-  fs.rmSync(fr, { recursive: true, force: true });
+  const fr = path.join(tmp, 'frames');
   fs.mkdirSync(fr);
   const total = Math.round(cues.duration * FPS);
   let next = 0;
@@ -173,8 +176,7 @@ if (mode !== 'full') {
   ffArgs.push('-t', cues.duration, '-movflags', '+faststart', outMp4);
   run('ffmpeg', ffArgs);
 
-  if (!o['keep-frames']) fs.rmSync(fr, { recursive: true, force: true });
-  fs.rmSync(wav, { force: true });
+  if (o['keep-frames']) console.log('kept frames in', fr);
   console.log('wrote', outMp4);
 }
 await br.close();

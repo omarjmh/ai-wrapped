@@ -220,7 +220,7 @@ function drawBg(t){
 const tone=(bg,ink)=>`background:${bg};color:${ink}`;
 // 1 hook
 const everyDot=N===TOTAL?'Every dot is one of them.':TOTAL>N?`One dot is about ${(TOTAL/N).toFixed(1)} sessions.`:'';
-$('s1').innerHTML=`<div class="abs pill mono" id="hk0" style="left:${L}px;top:96px;font-size:34px;padding:14px 30px;${tone(C.a2,C.on2)}">${esc(D.year)} AI WRAPPED · 100% LOCAL</div>
+$('s1').innerHTML=`<div class="abs pill mono" id="hk0" style="left:${L}px;top:96px;font-size:34px;padding:14px 30px;${tone(C.a2,C.on2)}">${esc(D.year)} AI WRAPPED${D.local_only===true?' · 100% LOCAL':''}</div>
  <div class="abs h" id="hk1" style="left:${L-6}px;top:806px;font-size:150px">AI sessions</div><div class="abs" id="hk2" style="right:${1920-Math.max(1500,hook.right)}px;top:892px;font-size:46px;font-weight:700;letter-spacing:-.025em">${everyDot}</div>`;
 // 2a tools
 $('s2').innerHTML=`<div class="abs h mask" style="left:${L-4}px;top:92px;font-size:92px"><span id="t2">Sorted by the tool that ran them</span></div>`;
@@ -236,7 +236,7 @@ const n0=T.nums+.06, num=(px,x='',pad=96)=>`<div class="num" data-pad="${pad}" s
 const commaPop=v=>fmt(v).replace(/,/g,`<span style="color:${C.heroPop}">,</span>`);
 const sub=[HS.active_repos&&`${fmt(HS.active_repos)} active repos`,HS.active_days&&`${fmt(HS.active_days)} active days`].filter(Boolean).join(' · ');
 nc(L,96,1080,440,tone(C.hero,C.heroInk),`<div style="padding:40px 48px"><div class="lab" style="color:${C.heroPop};font-size:42px">messages exchanged</div>${num(242,'margin-top:16px',130)}<div class="lab abs" style="left:48px;bottom:36px">${sub}</div></div>`,n0,[[HS.total_messages,commaPop]]);
-nc(1204,96,616,440,tone(C.a1,C.on1),`<div style="padding:46px 48px"><div class="lab" style="font-size:42px">unique git commits</div>${num(214,'margin-top:62px')}</div>`,n0+.5,[[HS.unique_git_commits,fmt]]);
+nc(1204,96,616,440,tone(C.a1,C.on1),`<div style="padding:46px 48px"><div class="lab" style="font-size:42px">${HS.unique_git_commits>0?'unique git commits':'AI tools used'}</div>${num(214,'margin-top:62px')}</div>`,n0+.5,[[HS.unique_git_commits>0?HS.unique_git_commits:HS.tools_used,fmt]]);
 const pk=String(HS.peak_hour_et||HS.peak_hour||'').match(/^(\d+)\s*([AP]M)?\s*(\w+)?/i)||[];
 const cal=nc(L,560,1080,408,`background:${C.card};color:${C.cardInk};box-shadow:inset 0 0 0 2px ${C.line}`,`<div style="padding:34px 48px"><div style="display:flex;align-items:flex-end;gap:20px">${num(128,`color:${C.a3}`,560)}<div class="lab" style="font-size:42px;padding-bottom:4px">day streak</div><div class="lab" style="margin-left:auto;padding-bottom:5px;color:${C.cardMuted}">${esc(HS.streak_range)}</div></div><canvas width="984" height="224" style="position:absolute;left:48px;top:172px"></canvas></div>`,n0+1,[[HS.streak_days,fmt]]);
 const cc=cal.querySelector('canvas').getContext('2d');
@@ -275,7 +275,7 @@ const QW=(W-24)/2,qE=[],qH=[];
 cats.forEach((c,k)=>{const x=cats.length>1?L+k*(QW+24):L,w=cats.length>1?QW:W,a=k?C.a2:C.a1,on=k?C.on2:C.on1,h=(972-180-(c.q.length-1)*18)/c.q.length;
   qH.push(mk(`<div class="abs pill mono" style="left:${x}px;top:88px;font-size:40px;padding:12px 34px;${tone(a,on)}">${esc(plural(c.n,c.q.length))}</div>`,$('s6')));
   c.q.forEach((q,j)=>{const loud=k===1&&j===1?[C.hero,C.heroInk,C.heroPop]:k===1&&j===2?[C.pop,C.popInk,C.popInk]:null;
-    const e=mk(`<div class="card q" style="left:${x}px;top:${180+j*(h+18)}px;width:${w}px;height:${h}px;${loud?tone(loud[0],loud[1]):`background:${C.card};color:${C.cardInk};box-shadow:inset 0 0 0 2px ${C.line}`}"><div class="stripe" style="background:${loud?loud[2]:a}"></div><div class="tg mono" style="color:${loud?loud[2]:contrast(a,C.card)>=4?a:C.cardInk}">${esc(q.tag)}</div><div class="tx">${keep(quoted(q.quote))}</div>${q.sub?`<div class="sb" style="${loud?'':`color:${C.cardMuted}`}">${keep(q.sub)}</div>`:''}</div>`,$('s6'));
+    const e=mk(`<div class="card q" style="left:${x}px;top:${180+j*(h+18)}px;width:${w}px;height:${h}px;${loud?tone(loud[0],loud[1]):`background:${C.card};color:${C.cardInk};box-shadow:inset 0 0 0 2px ${C.line}`}"><div class="stripe" style="background:${loud?loud[2]:a}"></div><div class="tg mono" style="color:${loud?loud[2]:contrast(a,C.card)>=4?a:C.cardInk}">${esc(q.tag)}</div><div class="tx">${keep(q.plain?q.quote:quoted(q.quote))}</div>${q.sub?`<div class="sb" style="${loud?'':`color:${C.cardMuted}`}">${keep(q.sub)}</div>`:''}</div>`,$('s6'));
     measured(()=>{const tx=e.querySelector('.tx'),sb=e.querySelector('.sb');for(let f=28;sb&&f>25&&sb.offsetHeight>f*1.6;f--)sb.style.fontSize=f-1+'px';let f=54;for(;f>28;f--){tx.style.fontSize=f+'px';const ks=[...e.children].slice(1);if(ks[ks.length-1].offsetTop+ks[ks.length-1].offsetHeight-ks[0].offsetTop<=h-38)break}});
     qE.push({s:0,e})})});
 qE.forEach((q,i)=>q.s=T.quotes+.4+i*Math.min(.95,5.2/qE.length));

@@ -1,5 +1,6 @@
 # Personal outputs & generated media (never commit your own history!)
 output/
+.render-*/
 frames/
 qa-frames/
 *.mp4

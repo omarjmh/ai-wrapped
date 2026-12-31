@@ -1,6 +1,7 @@
 {
   "year": 2026,
   "handle": "Alex",
+  "local_only": true,
   "archetype": "The Midnight Systems Architect",
   "tagline": "Turned weekend curiosity into a multi-agent workflow — and still asked AI how long to roast Brussels sprouts.",
   "headline_stats": {
@@ -87,8 +88,8 @@
     }
   ],
   "cta": {
-    "headline": "Generate yours locally in ~90 seconds",
+    "headline": "Generate yours in a few minutes",
     "command": "git clone https://github.com/omarjmh/ai-wrapped && cd ai-wrapped && ./wrap.sh",
-    "subline": "Open source · zero cloud uploads · github.com/omarjmh/ai-wrapped"
+    "subline": "Open source · local by default · github.com/omarjmh/ai-wrapped"
   }
 }

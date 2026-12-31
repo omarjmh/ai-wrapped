@@ -2,12 +2,12 @@
 set -euo pipefail
 
 # ai-wrapped — generate a high-contrast 1080p Year in Review video from your local AI coding history.
-# 100% local. Never uploads raw transcripts.
+# Everything stays on this machine unless you turn on the optional --llm step.
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-YEAR="$(date +%Y)"
+YEAR=""   # empty: scan.py picks this year, or last year during January
 THEME="editorial"
-LLM="auto"
+LLM=""
 MODEL=""
 BASE_URL=""
 HANDLE="${USER:-Builder}"
@@ -16,6 +16,7 @@ DEMO=0
 REVIEW_ONLY=0
 RENDER_ONLY=0
 NO_GIT=0
+INCLUDE_PROMPTS=0
 QA_ONLY=0
 
 usage() {
@@ -23,11 +24,13 @@ usage() {
 Usage: ./wrap.sh [options]
 
 Options:
-  --year YYYY          Calendar year to analyze (default: current year)
+  --year YYYY          Calendar year to analyze (default: this year; last year during January)
   --theme NAME         Color theme: editorial (default), acid, solar, synth
-  --llm BACKEND        Narrative backend: auto (default), claude, codex, openai, none
+  --llm BACKEND        Write copy and pick quotes with a model: claude, codex, openai, auto
+                       (default: none). SENDS scrubbed prompt excerpts and project names to it
+  --include-prompts    Without --llm: show your own prompts and project names in the video
   --model NAME         Optional model override for the LLM step
-  --base-url URL       OpenAI-compatible API base URL (Ollama, vLLM, DeepSeek, etc.)
+  --base-url URL       OpenAI-compatible API base URL (Ollama, vLLM, etc.); implies --llm openai
   --handle NAME        Display name on quote cards (default: $USER)
   --out-dir DIR        Output directory (default: ./output)
   --no-git             Skip counting local git commits
@@ -49,6 +52,7 @@ while [[ $# -gt 0 ]]; do
     --handle) HANDLE="$2"; shift 2 ;;
     --out-dir) OUT_DIR="$2"; shift 2 ;;
     --no-git) NO_GIT=1; shift ;;
+    --include-prompts) INCLUDE_PROMPTS=1; shift ;;
     --demo) DEMO=1; shift ;;
     --review) REVIEW_ONLY=1; shift ;;
     --render-only) RENDER_ONLY=1; shift ;;
@@ -58,18 +62,39 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ -z "$LLM" ]]; then
+  if [[ -n "$BASE_URL" ]]; then LLM="openai"; else LLM="none"; fi
+fi
+case "$THEME" in editorial|acid|solar|synth) ;; *) echo "Unknown theme: $THEME (use editorial, acid, solar or synth)" >&2; exit 1 ;; esac
+
+# Check the tools first, so a long scan never ends in a missing dependency
+command -v python3 >/dev/null || { echo "ERROR: Python 3.10+ is required." >&2; exit 1; }
+if [[ "$REVIEW_ONLY" -eq 0 ]]; then
+  command -v node >/dev/null || { echo "ERROR: Node.js 20.11+ is required to render the video." >&2; exit 1; }
+  node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>20||(a===20&&b>=11)?0:1)' \
+    || { echo "ERROR: Node.js 20.11+ is required to render the video (found $(node -v))." >&2; exit 1; }
+  if [[ "$QA_ONLY" -eq 0 ]]; then
+    command -v ffmpeg >/dev/null || { echo "ERROR: ffmpeg is required (e.g. brew install ffmpeg)." >&2; exit 1; }
+    python3 -c 'import numpy' 2>/dev/null || echo "Note: numpy is not installed, so the video will be silent. For sound: python3 -m pip install numpy"
+  fi
+fi
+
+# The demo gets its own folder so it never overwrites your data.json
+[[ "$DEMO" -eq 1 ]] && OUT_DIR="$OUT_DIR/demo"
 mkdir -p "$OUT_DIR"
 
 if [[ "$DEMO" -eq 1 ]]; then
   echo "==> Demo mode: copying example-data.json to $OUT_DIR/data.json"
   cp "$ROOT/example-data.json" "$OUT_DIR/data.json"
 elif [[ "$RENDER_ONLY" -eq 0 ]]; then
-  echo "==> Step 1/3: Scanning local AI sessions for $YEAR (100% local)..."
-  SCAN_ARGS=(--year "$YEAR" --out-dir "$OUT_DIR" --handle "$HANDLE")
+  echo "==> Step 1/3: Scanning local AI sessions (can take a minute or two)..."
+  SCAN_ARGS=(--out-dir "$OUT_DIR" --handle "$HANDLE")
+  [[ -n "$YEAR" ]] && SCAN_ARGS+=(--year "$YEAR")
+  [[ "$INCLUDE_PROMPTS" -eq 1 ]] && SCAN_ARGS+=(--include-prompts)
   [[ "$NO_GIT" -eq 1 ]] && SCAN_ARGS+=(--no-git)
   python3 "$ROOT/scan.py" "${SCAN_ARGS[@]}"
 
-  echo "==> Step 2/3: Synthesizing archetype, arc & highlights (backend=$LLM)..."
+  echo "==> Step 2/3: Archetype, arc & highlights (llm=$LLM)..."
   SUM_ARGS=(--out-dir "$OUT_DIR" --llm "$LLM")
   [[ -n "$MODEL" ]] && SUM_ARGS+=(--model "$MODEL")
   [[ -n "$BASE_URL" ]] && SUM_ARGS+=(--base-url "$BASE_URL")
@@ -89,12 +114,10 @@ if [[ ! -f "$OUT_DIR/data.json" ]]; then
 fi
 
 echo "==> Step 3/3: Rendering $THEME theme video..."
-command -v node >/dev/null || { echo "ERROR: Node.js 18+ is required to render the video." >&2; exit 1; }
-command -v ffmpeg >/dev/null || { echo "ERROR: ffmpeg is required (e.g. brew install ffmpeg)." >&2; exit 1; }
 
 if [[ ! -d "$ROOT/render/node_modules/playwright-core" ]]; then
   echo "    Installing playwright-core in render/ (uses your existing Chrome, no browser download)..."
-  (cd "$ROOT/render" && npm install --no-audit --no-fund)
+  (cd "$ROOT/render" && npm ci --no-audit --no-fund)
 fi
 
 if [[ "$QA_ONLY" -eq 1 ]]; then
@@ -103,8 +126,8 @@ if [[ "$QA_ONLY" -eq 1 ]]; then
   exit 0
 fi
 
-node "$ROOT/render/render.mjs" full --data "$OUT_DIR/data.json" --out-dir "$OUT_DIR" --theme "$THEME" --out "$OUT_DIR/ai-wrapped-$YEAR.mp4"
+node "$ROOT/render/render.mjs" full --data "$OUT_DIR/data.json" --out-dir "$OUT_DIR" --theme "$THEME"
 
 echo ""
-echo "Done! Your video is ready at: $OUT_DIR/ai-wrapped-$YEAR.mp4"
+echo "Done! Your video is in $OUT_DIR (exact path above)."
 echo "Before posting publicly, review $OUT_DIR/data.json and watch the video once to verify no private details appear."

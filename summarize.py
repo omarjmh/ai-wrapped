@@ -3,11 +3,13 @@
 ai-wrapped summarizer — turns scrubbed local digests into your archetype, 5-chapter arc,
 monthly milestones, and 6 wild/funny public-safe queries in output/data.json.
 
-Supports (auto-detected or explicitly chosen via --llm):
+Off by default. With --llm, the scrubbed excerpts, project names and stats are sent to the backend
+you choose; only a model served from your own machine keeps them there. Backends:
+  - auto    (first available: OPENAI_API_KEY, then claude, then codex)
   - claude  (existing local Claude Code CLI: `claude -p`)
   - codex   (existing local Codex CLI: `codex exec`)
   - openai  (any OpenAI-compatible endpoint: Ollama, vLLM, DeepSeek, LM Studio, or OpenAI API)
-  - none    (keep stats-only defaults without calling any model)
+  - none    (default: keep the stats-only version without calling any model)
 """
 from __future__ import annotations
 
@@ -20,6 +22,9 @@ import subprocess
 import sys
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlparse
+
+from scan import scrub
 
 PROMPT_TEMPLATE = """You are writing the editorial copy for a punchy, scroll-stopping {year} AI Year in Review video.
 You are given exact verified stats and secret-scrubbed excerpts from the user's {year} local AI history.
@@ -74,17 +79,18 @@ def extract_json_object(raw: str) -> dict:
 
 
 def call_claude(prompt: str, model: str | None) -> str:
-    cmd = ["claude", "-p", prompt, "--output-format", "text"]
+    # The prompt goes over stdin: Linux caps one argument at 128 KB, and arguments show up in `ps`
+    cmd = ["claude", "-p", "--output-format", "text"]
     if model:
         cmd.extend(["--model", model])
-    return subprocess.check_output(cmd, text=True, stdin=subprocess.DEVNULL, timeout=180)
+    return subprocess.check_output(cmd, text=True, input=prompt, timeout=300)
 
 
 def call_codex(prompt: str, model: str | None) -> str:
-    cmd = ["codex", "exec", prompt]
+    cmd = ["codex", "exec", "--skip-git-repo-check", "-s", "read-only"]
     if model:
         cmd.extend(["-m", model])
-    return subprocess.check_output(cmd, text=True, stdin=subprocess.DEVNULL, timeout=180)
+    return subprocess.check_output([*cmd, "-"], text=True, input=prompt, timeout=300)
 
 
 def call_openai_compat(prompt: str, base_url: str, model: str, api_key: str) -> str:
@@ -116,10 +122,26 @@ def detect_backend(requested: str, base_url: str | None) -> str:
     return "none"
 
 
+def is_this_machine(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return host in ("localhost", "::1") or re.fullmatch(r"127(\.\d{1,3}){3}", host) is not None
+
+
+def scrub_all(value):
+    """Redact secrets from everything the model wrote before it can reach the video."""
+    if isinstance(value, str):
+        return scrub(value, 300)
+    if isinstance(value, list):
+        return [scrub_all(v) for v in value]
+    if isinstance(value, dict):
+        return {k: scrub_all(v) for k, v in value.items()}
+    return value
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Synthesize archetype, arc, and wild/funny queries into data.json.")
     ap.add_argument("--out-dir", default="output")
-    ap.add_argument("--llm", choices=["auto", "claude", "codex", "openai", "none"], default="auto")
+    ap.add_argument("--llm", choices=["auto", "claude", "codex", "openai", "none"], default="none")
     ap.add_argument("--model", default=None, help="Optional model override")
     ap.add_argument("--base-url", default=os.environ.get("OPENAI_BASE_URL"), help="OpenAI-compatible base URL (e.g. http://localhost:11434/v1)")
     args = ap.parse_args()
@@ -132,7 +154,7 @@ def main() -> int:
 
     backend = detect_backend(args.llm, args.base_url)
     if backend == "none":
-        print("LLM step skipped (--llm none or no CLI/API detected). Using stats-only defaults in output/data.json.")
+        print("LLM step skipped, nothing sent anywhere. Add --llm claude, codex or openai for written copy and quotes.")
         return 0
 
     # Keep digest comfortably sized for any model context window
@@ -153,23 +175,31 @@ def main() -> int:
         digests_json=json.dumps(compact_digests),
     )
 
-    print(f"Synthesizing narrative with backend: {backend}...")
+    base = args.base_url or "https://api.openai.com/v1"
+    local = backend == "openai" and is_this_machine(base)
+    dest = {"claude": "Anthropic, through your claude CLI", "codex": "the model provider set in your codex CLI"}.get(
+        backend, f"{urlparse(base).hostname}{' (this machine)' if local else ''}")
+    print(f"Sending scrubbed prompt excerpts, project names and stats to {dest}...", flush=True)
+    if not local:
+        # Written before the call: a failed request may still have sent the data
+        data["local_only"] = False
+        data["cta"]["headline"] = f"Generate your own {data['year']} AI Wrapped"
+        data_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     try:
         if backend == "claude":
             raw = call_claude(prompt, args.model)
         elif backend == "codex":
             raw = call_codex(prompt, args.model)
         elif backend == "openai":
-            base = args.base_url or "https://api.openai.com/v1"
             model = args.model or os.environ.get("OPENAI_MODEL") or "gpt-4o-mini"
             key = os.environ.get("OPENAI_API_KEY", "")
             raw = call_openai_compat(prompt, base, model, key)
         else:
             return 0
 
-        result = extract_json_object(raw)
+        result = scrub_all(extract_json_object(raw))
     except Exception as exc:
-        print(f"Warning: LLM synthesis failed ({exc}); keeping stats-only defaults in {data_path}.", file=sys.stderr)
+        print(f"Warning: LLM synthesis failed ({exc}); keeping the version without LLM copy in {data_path}.", file=sys.stderr)
         return 0
 
     if isinstance(result.get("archetype"), str) and result["archetype"].strip():
