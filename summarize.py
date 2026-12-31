@@ -216,7 +216,7 @@ def main() -> int:
         if isinstance(exc, subprocess.CalledProcessError):
             exc = f"{exc.cmd[0]} exited with status {exc.returncode}"
         print(f"ERROR: the --llm step failed: {exc}\n"
-              "Try again, or run ./wrap.sh --render-only to render the version without LLM copy.", file=sys.stderr)
+              f"Try again, or run ./wrap.sh --render-only --out-dir \"{out_dir}\" to render the version without LLM copy.", file=sys.stderr)
         return 1
 
     if isinstance(result.get("archetype"), str) and result["archetype"].strip():

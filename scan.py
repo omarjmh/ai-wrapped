@@ -16,6 +16,7 @@ Redaction is best effort: it cannot recognise names, clients or other private co
 from __future__ import annotations
 
 import argparse
+import calendar
 import io
 import json
 import os
@@ -95,7 +96,7 @@ def scrub(text: str, max_len: int = 220) -> str:
     cleaned = re.sub(r"\s+", " ", str(text)[: SCRUB_LIMIT * 4]).strip()
     if len(cleaned) > SCRUB_LIMIT:
         # Cut at a space, so half a secret is never left at the end
-        cleaned = cleaned[:SCRUB_LIMIT].rpartition(" ")[0] or cleaned[:max_len]
+        cleaned = cleaned[:SCRUB_LIMIT].rpartition(" ")[0] or cleaned[:SCRUB_LIMIT]
     cleaned = SECRET_RE.sub("[REDACTED]", cleaned)
     cleaned = HOME_PATH_RE.sub("~", cleaned)
     if len(cleaned) > max_len:
@@ -700,14 +701,17 @@ def scan_git_commits(code_dirs: list[Path], year: int, author_regex: str | None)
         for entry in sorted(base.iterdir()):
             if not (entry.is_dir() and (entry / ".git").is_dir()):
                 continue
-            cmd = ["git", "-C", str(entry), "log", "--format=%H%x09%ae%x09%an", f"--since={since}", f"--until={until}", *author_args, "HEAD"]
+            cmd = ["git", "-C", str(entry), "log", "--no-show-signature", "--format=%H%x09%ae%x09%an", f"--since={since}", f"--until={until}", *author_args, "HEAD"]
             try:
                 out = subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL, timeout=5)
             except Exception:
                 continue
             shas = []
             for row in out.splitlines():
-                sha, email, name = row.split("\t", 2)
+                fields = row.split("\t", 2)
+                if len(fields) != 3:
+                    continue
+                sha, email, name = fields
                 if me is None or email.lower() in me or name.lower() in me:
                     shas.append(sha)
             if shas:
@@ -741,6 +745,45 @@ def compute_streak(active_days: list[str]) -> tuple[int, str]:
         return f"{MONTH_NAMES[dt.month - 1]} {dt.day}"
 
     return best, f"{fmt(best_range[0])} → {fmt(best_range[1])}"
+
+
+def build_chapters(sessions: list[dict]) -> list[dict]:
+    """The year in up to 5 chapters, saying only what the counts show.
+
+    By quarter, or by month and then week when the logs cover less time: Claude Code keeps 30 days by default.
+    """
+    def quarter(dt):
+        return (dt.month - 1) // 3, f"Q{(dt.month - 1) // 3 + 1}"
+
+    def month(dt):
+        return dt.month, MONTH_NAMES[dt.month - 1].upper()
+
+    def week(dt):
+        first = (dt.day - 1) // 7 * 7 + 1
+        last = min(first + 6, calendar.monthrange(dt.year, dt.month)[1])
+        return dt.month * 100 + first, f"{MONTH_NAMES[dt.month - 1].upper()} {first}" + (f"–{last}" if last > first else "")
+
+    best: dict = {}
+    for period in (quarter, month, week):
+        groups: dict = defaultdict(Counter)
+        for s in sessions:
+            groups[period(s["dt"])][s["tool"]] += 1
+        if len(groups) > len(best):
+            best = groups
+        if len(best) >= 3:
+            break
+
+    size = {key: sum(tools.values()) for key, tools in best.items()}
+    keys = sorted(sorted(size, key=lambda k: size[k], reverse=True)[:5])
+    top = max(keys, key=lambda k: size[k])
+    chapters, prev = [], 0
+    for key in keys:
+        n = size[key]
+        title = "Full Velocity" if key == top else "Warming Up" if not chapters else "Picking Up" if n > prev else "Holding Steady" if n == prev else "Cooling Off"
+        chapters.append({"period": key[1], "title": title,
+                         "desc": f"{n:,} session{'' if n == 1 else 's'}, mostly {best[key].most_common(1)[0][0]}"})
+        prev = n
+    return chapters
 
 
 def main() -> int:
@@ -870,17 +913,7 @@ def main() -> int:
         })
 
     # Build default stats-only data.json (summarize.py enriches archetype, arc_chapters, milestones, wild_and_funny_queries)
-    # One chapter per quarter that has sessions, saying only what the counts show
-    quarters: dict[int, Counter[str]] = defaultdict(Counter)
-    for s in all_sessions:
-        quarters[(s["dt"].month - 1) // 3][s["tool"]] += 1
-    top_q = max(quarters, key=lambda q: sum(quarters[q].values()))
-    chapters = []
-    for q, by_tool in sorted(quarters.items()):
-        n = sum(by_tool.values())
-        title = "Full Velocity" if q == top_q else "Getting Started" if not chapters else "In the Mix"
-        chapters.append({"period": f"Q{q + 1}", "title": title,
-                         "desc": f"{n:,} session{'' if n == 1 else 's'}, mostly {by_tool.most_common(1)[0][0]}"})
+    chapters = build_chapters(all_sessions)
 
     # Numbers only unless asked: prompts and project names can identify clients, people and private work
     if args.include_prompts:
@@ -889,7 +922,7 @@ def main() -> int:
                 "category": "LONGEST CHATS" if i < 3 else "OTHER HITS",
                 "tag": f"{s['tool']} · {MONTH_NAMES[s['dt'].month - 1]} {s['dt'].day}",
                 "quote": s["label"],
-                "sub": f"{s['project']} · {s['msgs']} messages",
+                "sub": f"{s['project']} · {s['msgs']:,} message{'' if s['msgs'] == 1 else 's'}",
             }
             for i, s in enumerate(sorted([x for x in all_sessions if x["kind"] == "main" and len(x["label"]) >= 18], key=lambda x: x["msgs"], reverse=True)[:6])
         ]

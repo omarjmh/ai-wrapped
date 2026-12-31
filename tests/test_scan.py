@@ -2,6 +2,7 @@
 """Unit tests for ai-wrapped scanner (privacy redaction, streak math, JSONL parsing)."""
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -117,6 +118,25 @@ class TestScan(unittest.TestCase):
             text = "a@b.co " * 280 + "x" * (pad - 1960) + " gh" + "p_" + "Z" * 36
             self.assertNotIn("ZZZ", scan.scrub(text, 5000))
 
+    def test_secret_in_text_without_spaces_is_never_cut_in_half(self):
+        url = "postgres:" + "//u:" + "Z" * 24 + "@db/prod"
+        for secret in ('"password":"' + "Z" * 24 + '"', "gh" + "p_" + "Z" * 36, url):
+            for pad in range(100, 221):
+                text = "," * pad + secret + "," * 3000
+                for max_len in (160, 200):
+                    self.assertNotIn("ZZ", scan.scrub(text, max_len))
+
+    def test_chapters_fit_the_time_the_logs_cover(self):
+        def periods(*days):
+            chapters = scan.build_chapters([{"dt": datetime(2026, m, d), "tool": "Codex"} for m, d in days])
+            return [c["period"] for c in chapters]
+
+        self.assertEqual(periods((1, 5), (5, 5), (8, 5), (12, 5)), ["Q1", "Q2", "Q3", "Q4"])
+        self.assertEqual(periods((10, 5), (11, 5), (12, 5)), ["OCT", "NOV", "DEC"])
+        self.assertEqual(periods((12, 2), (12, 9), (12, 16), (12, 30)), ["DEC 1–7", "DEC 8–14", "DEC 15–21", "DEC 29–31"])
+        self.assertEqual(periods((12, 2)), ["Q4"])
+        self.assertEqual(len(periods(*((m, d) for m in (11, 12) for d in range(1, 29)))), 5)
+
     def test_odd_log_lines_do_not_stop_the_scan(self):
         with tempfile.TemporaryDirectory() as tmp:
             proj = Path(tmp) / ".claude" / "projects" / "-Users-alice"
@@ -219,6 +239,14 @@ class TestScan(unittest.TestCase):
                 self.assertEqual(scan.scan_git_commits([repo.parent], 2026, None), (0, 0))
                 cfg.write_text("[user]\n  email = a+b@example.com\n  name = Al\n")
                 self.assertEqual(scan.scan_git_commits([repo.parent], 2026, None), (1, 1))
+                if shutil.which("ssh-keygen"):  # a signed commit, with git set to print signatures
+                    key = Path(tmp) / "key"
+                    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+                    with cfg.open("a") as f:
+                        f.write(f"  signingkey = {key}.pub\n[gpg]\n  format = ssh\n[log]\n  showSignature = true\n")
+                    subprocess.run(["git", "-C", str(repo), "commit", "-S", "-q", "--allow-empty", "-m", "s"], check=True,
+                                   env={**os.environ, "GIT_COMMITTER_DATE": "2026-02-01T12:00:00Z"})
+                    self.assertEqual(scan.scan_git_commits([repo.parent], 2026, None), (2, 1))
 
 
 class TestPrivacyDefaults(unittest.TestCase):
