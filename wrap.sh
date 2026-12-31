@@ -10,13 +10,13 @@ THEME="editorial"
 LLM=""
 MODEL=""
 BASE_URL=""
-HANDLE="${USER:-Builder}"
 OUT_DIR="$ROOT/output"
 DEMO=0
 REVIEW_ONLY=0
 RENDER_ONLY=0
 NO_GIT=0
 INCLUDE_PROMPTS=0
+GIT_ARGS=()
 QA_ONLY=0
 
 usage() {
@@ -31,9 +31,10 @@ Options:
   --include-prompts    Without --llm: show your own prompts and project names in the video
   --model NAME         Optional model override for the LLM step
   --base-url URL       OpenAI-compatible API base URL (Ollama, vLLM, etc.); implies --llm openai
-  --handle NAME        Display name on quote cards (default: $USER)
   --out-dir DIR        Output directory (default: ./output)
   --no-git             Skip counting local git commits
+  --author PATTERN     Count commits by this git author (default: your global git name and email)
+  --code-dir DIR       Folder that contains your repos; repeatable (default: ~/coding, ~/code, ~/projects...)
   --demo               Render immediately from example-data.json (touches none of your files)
   --review             Stop after writing output/data.json so you can inspect/edit before rendering
   --render-only        Skip scan/LLM and render video from existing output/data.json
@@ -44,14 +45,18 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --year|--theme|--llm|--model|--base-url|--out-dir|--author|--code-dir)
+      [[ $# -ge 2 && -n "$2" ]] || { echo "ERROR: $1 needs a value." >&2; exit 1; } ;;
+  esac
+  case "$1" in
     --year) YEAR="$2"; shift 2 ;;
     --theme) THEME="$2"; shift 2 ;;
     --llm) LLM="$2"; shift 2 ;;
     --model) MODEL="$2"; shift 2 ;;
     --base-url) BASE_URL="$2"; shift 2 ;;
-    --handle) HANDLE="$2"; shift 2 ;;
     --out-dir) OUT_DIR="$2"; shift 2 ;;
     --no-git) NO_GIT=1; shift ;;
+    --author|--code-dir) GIT_ARGS+=("$1=$2"); shift 2 ;;
     --include-prompts) INCLUDE_PROMPTS=1; shift ;;
     --demo) DEMO=1; shift ;;
     --review) REVIEW_ONLY=1; shift ;;
@@ -85,14 +90,18 @@ mkdir -p "$OUT_DIR"
 
 if [[ "$DEMO" -eq 1 ]]; then
   echo "==> Demo mode: copying example-data.json to $OUT_DIR/data.json"
+  if [[ -e "$OUT_DIR/data.json" ]] && ! grep -q '"headline_stats"' "$OUT_DIR/data.json"; then
+    echo "ERROR: $OUT_DIR/data.json was not made by ai-wrapped, so it was left alone. Choose another --out-dir." >&2; exit 1
+  fi
   cp "$ROOT/example-data.json" "$OUT_DIR/data.json"
 elif [[ "$RENDER_ONLY" -eq 0 ]]; then
   echo "==> Step 1/3: Scanning local AI sessions (can take a minute or two)..."
-  SCAN_ARGS=(--out-dir "$OUT_DIR" --handle "$HANDLE")
+  SCAN_ARGS=(--out-dir "$OUT_DIR")
   [[ -n "$YEAR" ]] && SCAN_ARGS+=(--year "$YEAR")
   [[ "$INCLUDE_PROMPTS" -eq 1 ]] && SCAN_ARGS+=(--include-prompts)
   [[ "$NO_GIT" -eq 1 ]] && SCAN_ARGS+=(--no-git)
-  python3 "$ROOT/scan.py" "${SCAN_ARGS[@]}"
+  # The + form keeps an empty array safe on macOS bash 3.2
+  python3 "$ROOT/scan.py" "${SCAN_ARGS[@]}" ${GIT_ARGS[@]+"${GIT_ARGS[@]}"}
 
   echo "==> Step 2/3: Archetype, arc & highlights (llm=$LLM)..."
   SUM_ARGS=(--out-dir "$OUT_DIR" --llm "$LLM")
@@ -103,7 +112,7 @@ elif [[ "$RENDER_ONLY" -eq 0 ]]; then
   if [[ "$REVIEW_ONLY" -eq 1 ]]; then
     echo ""
     echo "Review & edit $OUT_DIR/data.json before rendering to verify nothing private is included."
-    echo "When ready, run: ./wrap.sh --render-only --theme $THEME"
+    echo "When ready, run: ./wrap.sh --render-only --theme $THEME --out-dir \"$OUT_DIR\""
     exit 0
   fi
 fi

@@ -71,23 +71,30 @@ def extract_json_object(raw: str) -> dict:
     # Strip markdown fences if present
     raw = re.sub(r"^```(?:json)?\s*", "", raw)
     raw = re.sub(r"\s*```$", "", raw)
-    start = raw.find("{")
-    end = raw.rfind("}")
-    if start == -1 or end == -1 or end <= start:
-        raise ValueError("Model output did not contain a JSON object")
-    return json.loads(raw[start : end + 1])
+    # CLIs can print other text, even with braces, around the answer: take the object with our keys
+    decoder, pos = json.JSONDecoder(), raw.find("{")
+    while pos != -1:
+        try:
+            obj, _ = decoder.raw_decode(raw, pos)
+            if isinstance(obj, dict) and ("archetype" in obj or "wild_and_funny_queries" in obj):
+                return obj
+        except ValueError:
+            pass
+        pos = raw.find("{", pos + 1)
+    raise ValueError("the model's answer did not contain the expected JSON")
 
 
 def call_claude(prompt: str, model: str | None) -> str:
     # The prompt goes over stdin: Linux caps one argument at 128 KB, and arguments show up in `ps`
-    cmd = ["claude", "-p", "--output-format", "text"]
+    # No tools, and no saved session: the digest should not become next year's history
+    cmd = ["claude", "-p", "--output-format", "text", "--tools", "", "--no-session-persistence"]
     if model:
         cmd.extend(["--model", model])
     return subprocess.check_output(cmd, text=True, input=prompt, timeout=300)
 
 
 def call_codex(prompt: str, model: str | None) -> str:
-    cmd = ["codex", "exec", "--skip-git-repo-check", "-s", "read-only"]
+    cmd = ["codex", "exec", "--skip-git-repo-check", "-s", "read-only", "--ephemeral"]
     if model:
         cmd.extend(["-m", model])
     return subprocess.check_output([*cmd, "-"], text=True, input=prompt, timeout=300)
@@ -98,8 +105,6 @@ def call_openai_compat(prompt: str, base_url: str, model: str, api_key: str) -> 
     payload = {
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0.4,
-        "max_tokens": 2500,
     }
     headers = {"Content-Type": "application/json"}
     if api_key:
@@ -107,7 +112,10 @@ def call_openai_compat(prompt: str, base_url: str, model: str, api_key: str) -> 
     req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers)
     with urllib.request.urlopen(req, timeout=180) as r:
         resp = json.loads(r.read().decode())
-    return resp["choices"][0]["message"].get("content") or ""
+    content = resp["choices"][0]["message"].get("content")
+    if not content:
+        raise ValueError("the model returned no text (a reasoning model may have hit its output limit)")
+    return content
 
 
 def detect_backend(requested: str, base_url: str | None) -> str:
@@ -136,6 +144,12 @@ def scrub_all(value):
     if isinstance(value, dict):
         return {k: scrub_all(v) for k, v in value.items()}
     return value
+
+
+def complete_items(items, keys: tuple[str, ...]) -> list[dict]:
+    """Only the items the renderer can draw: every key present, with text in it."""
+    return [i for i in items if isinstance(i, dict) and all(isinstance(i.get(k), str) and i[k].strip() for k in keys)
+            ] if isinstance(items, list) else []
 
 
 def main() -> int:
@@ -183,7 +197,7 @@ def main() -> int:
     if not local:
         # Written before the call: a failed request may still have sent the data
         data["local_only"] = False
-        data["cta"]["headline"] = f"Generate your own {data['year']} AI Wrapped"
+        data["cta"]["headline"] = f"Generate your own {data['year']} AI Wrapped — in a few minutes"
         data_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     try:
         if backend == "claude":
@@ -199,17 +213,22 @@ def main() -> int:
 
         result = scrub_all(extract_json_object(raw))
     except Exception as exc:
-        print(f"Warning: LLM synthesis failed ({exc}); keeping the version without LLM copy in {data_path}.", file=sys.stderr)
-        return 0
+        if isinstance(exc, subprocess.CalledProcessError):
+            exc = f"{exc.cmd[0]} exited with status {exc.returncode}"
+        print(f"ERROR: the --llm step failed: {exc}\n"
+              "Try again, or run ./wrap.sh --render-only to render the version without LLM copy.", file=sys.stderr)
+        return 1
 
     if isinstance(result.get("archetype"), str) and result["archetype"].strip():
         data["archetype"] = result["archetype"].strip()
     if isinstance(result.get("tagline"), str) and result["tagline"].strip():
         data["tagline"] = result["tagline"].strip()
-    if isinstance(result.get("arc_chapters"), list) and len(result["arc_chapters"]) >= 3:
-        data["arc_chapters"] = result["arc_chapters"][:5]
-    if isinstance(result.get("wild_and_funny_queries"), list) and result["wild_and_funny_queries"]:
-        data["wild_and_funny_queries"] = result["wild_and_funny_queries"][:6]
+    chapters = complete_items(result.get("arc_chapters"), ("period", "title", "desc"))
+    if len(chapters) >= 3:
+        data["arc_chapters"] = chapters[:5]
+    queries = complete_items(result.get("wild_and_funny_queries"), ("category", "tag", "quote", "sub"))
+    if queries:
+        data["wild_and_funny_queries"] = queries[:6]
     if isinstance(result.get("monthly_milestones"), dict):
         ms = result["monthly_milestones"]
         for row in data["monthly"]:

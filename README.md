@@ -66,7 +66,7 @@ Pure Python 3 standard library — reads **only** local session folders that alr
 | **Antigravity CLI** | `~/.gemini/antigravity-cli/brain/**/transcript.jsonl` + `history.jsonl` |
 | **Cursor** | `~/.cursor/projects/*/agent-transcripts/**` |
 | **Memex web sync *(optional)*** | `~/.memex/browser-history/{chatgpt,claude-ai}/*.json` — only if you already use [`memex`](https://github.com/nicosuave/memex) |
-| **Git commits *(optional)*** | Unique commit SHAs authored by your global `git config user.name/email` in `~/coding`, `~/code`, `~/projects`, `~/Developer`, `~/src`, or `~/repos` (disable with `--no-git`) |
+| **Git commits *(optional)*** | Unique commit SHAs authored by your global `git config user.name/email` in `~/coding`, `~/code`, `~/projects`, `~/Developer`, `~/src`, or `~/repos` (point it elsewhere with `--code-dir DIR`, or disable with `--no-git`) |
 
 Counts what is in those files: total sessions (main vs. subagent), messages (text you or the model wrote, not tool calls, tool output or reasoning), monthly breakdown, active days, longest consecutive streak, peak hour & late-night percentage, and top projects.
 
@@ -76,7 +76,7 @@ Counts what is in those files: total sessions (main vs. subagent), messages (tex
 Off by default: the video then shows numbers only, with no prompts or project names. Add `--include-prompts` to show your own prompts without a model, or pick a model with `--llm`. It receives the scrubbed digest (up to 160 characters of each session's first prompt, a sample of up to 160 other prompts, and project names) plus your stats:
 - **`claude`** — your `claude -p` CLI; the digest goes to Anthropic
 - **`codex`** — your `codex exec` CLI; the digest goes to its model provider, normally OpenAI
-- **`openai`** — any OpenAI-compatible endpoint: OpenAI itself with `OPENAI_API_KEY`, or Ollama, vLLM or LM Studio with `--base-url http://localhost:11434/v1 --model ...`, which keeps everything on your machine
+- **`openai`** — any OpenAI-compatible endpoint: OpenAI itself with `OPENAI_API_KEY`, or Ollama, vLLM or LM Studio with `--base-url http://localhost:11434/v1 --model ...`, which stays on your machine as long as the model itself runs there (some Ollama models are cloud-hosted)
 - **`auto`** — the first available of `openai` (if `OPENAI_API_KEY` is set), `claude`, `codex`
 - **`none`** *(default)* — no model
 

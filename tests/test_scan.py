@@ -96,12 +96,35 @@ class TestScan(unittest.TestCase):
         for name in ("AWS_SECRET_ACCESS_KEY", "db_password"):
             self.assertEqual(scan.scrub(f"{name}=not/a+real-value"), "[REDACTED]")
         self.assertNotIn("horse", scan.scrub('"password": "correct horse battery"'))
+        for text in ('{\\"password\\": \\"hunter22x\\"}', "run --password hunter22x now", "curl " + "-u bob:hunter22x x", "API key: hunter22x"):
+            self.assertNotIn("hunter22x", scan.scrub(text))
         self.assertEqual(scan.scrub("open /Users/alice/coding/app"), "open ~/coding/app")
 
     def test_scrub_leaves_normal_prompts_alone(self):
         for text in ("Fix std::vector at 12:30 and meet at 10:15:30", "Why does tokenization of 3,420 rows fail?",
                      "Refactor the authentication-middleware-for-the-billing-service module"):
             self.assertEqual(scan.scrub(text), text)
+
+    def test_scrub_is_fast_on_hostile_input(self):
+        start = time.perf_counter()
+        for text in ("a" * 200_000, "1" * 200_000, "-" * 200_000, "token" * 40_000, "a.b-" * 50_000, "a:" * 100_000,
+                     "://a:" * 40_000, "eyJ-" * 50_000, "-----BEGIN PRIVATE KEY-----" * 5_000, "password " * 20_000):
+            scan.scrub(text)
+        self.assertLess(time.perf_counter() - start, 3)
+
+    def test_scrub_leaves_no_half_secret_at_the_cut(self):
+        for pad in range(scan.SCRUB_LIMIT - 60, scan.SCRUB_LIMIT + 5):
+            text = "a@b.co " * 280 + "x" * (pad - 1960) + " gh" + "p_" + "Z" * 36
+            self.assertNotIn("ZZZ", scan.scrub(text, 5000))
+
+    def test_odd_log_lines_do_not_stop_the_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / ".claude" / "projects" / "-Users-alice"
+            proj.mkdir(parents=True)
+            (proj / "s.jsonl").write_text('null\n[]\n3\n{"type":"user","message":"Plain string prompt","timestamp":"2026-05-01T12:00:00Z"}\n')
+            (proj / "empty.jsonl").write_text('{"type":"summary"}\n')
+            sessions = scan.scan_claude(Path(tmp), 2026)[0]
+            self.assertEqual([(s["label"], s["project"]) for s in sessions], [("Plain string prompt", "Unfiled")])
 
     def test_january_defaults_to_last_year(self):
         self.assertEqual(scan.default_year(datetime(2026, 12, 31)), 2026)
@@ -138,7 +161,7 @@ class TestScan(unittest.TestCase):
                     {"type": "GENERIC", "content": "tool output"},
                     {"type": "PLANNER_RESPONSE", "content": "Sure"}),
                 ".cursor/projects/Users-alice-coding-app/agent-transcripts/id/id.jsonl": jl(
-                    {"role": "user", "message": {"content": [{"type": "text", "text": "Hi"}]}},
+                    {"role": "user", "message": {"content": [{"type": "text", "text": "<user_query>Hi from Cursor</user_query>"}]}},
                     {"role": "assistant", "message": {"content": [{"type": "tool_use"}]}},
                     {"role": "assistant", "message": {"content": [{"type": "text", "text": "Yo"}]}}),
             }
@@ -162,6 +185,13 @@ class TestScan(unittest.TestCase):
             # The UTC start inside the file wins over the local time in its name
             self.assertEqual(codex[0]["dt"], datetime.fromisoformat("2026-09-10T03:00:00+00:00"))
             self.assertEqual(found["antigravity"][0]["label"], "Plan the trip")
+            self.assertEqual(found["cursor"][0]["label"], "Hi from Cursor")
+
+    def test_codex_attachment_list_is_dropped(self):
+        wrapped = "# Files mentioned by the user:\n\n## private.png: /x/private.png\n\n## My request for Codex:\nFix the login"
+        self.assertEqual(scan.codex_request(wrapped).strip(), "Fix the login")
+        self.assertEqual(scan.codex_request("# Files mentioned by the user:\n## private.png"), "")
+        self.assertEqual(scan.codex_request("Plain request"), "Plain request")
 
     @unittest.skipUnless(hasattr(time, "tzset"), "needs tzset")
     def test_local_time_respects_daylight_saving(self):
@@ -181,12 +211,13 @@ class TestScan(unittest.TestCase):
             env = {"GIT_CONFIG_GLOBAL": str(cfg), "GIT_CONFIG_NOSYSTEM": "1"}
             with mock.patch.dict(os.environ, env):
                 subprocess.run(["git", "init", "-q", str(repo)], check=True)
-                for who in ("a+b@example.com", "other@example.com"):
-                    subprocess.run(["git", "-C", str(repo), "-c", "user.name=x", "-c", f"user.email={who}", "commit",
-                                    "-q", "--allow-empty", "-m", "m", "--date", "2026-06-01T12:00:00Z"],
-                                   check=True, env={**os.environ, "GIT_COMMITTER_DATE": "2026-06-01T12:00:00Z"})
+                # Mine at 00:30 on 1 January, plus two people whose details contain mine
+                for who, name in (("a+b@example.com", "x"), ("za+b@example.com", "y"), ("o@example.com", "Alice")):
+                    subprocess.run(["git", "-C", str(repo), "-c", f"user.name={name}", "-c", f"user.email={who}", "commit",
+                                    "-q", "--allow-empty", "-m", "m", "--date", "2026-01-01T00:30:00"],
+                                   check=True, env={**os.environ, "GIT_COMMITTER_DATE": "2026-01-01T00:30:00"})
                 self.assertEqual(scan.scan_git_commits([repo.parent], 2026, None), (0, 0))
-                cfg.write_text("[user]\n  email = a+b@example.com\n")
+                cfg.write_text("[user]\n  email = a+b@example.com\n  name = Al\n")
                 self.assertEqual(scan.scan_git_commits([repo.parent], 2026, None), (1, 1))
 
 
@@ -209,10 +240,31 @@ class TestPrivacyDefaults(unittest.TestCase):
             self.assertNotIn("acme-secret", text)
             self.assertIn("Bob", (self.run_scan(tmp, "--include-prompts") / "data.json").read_text())
 
+    def test_unrelated_data_json_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.run_scan(tmp)
+            self.run_scan(tmp)  # its own files may be replaced
+            mine = Path(tmp) / "out" / "data.json"
+            mine.write_text('{"mine": 1}')
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.run_scan(tmp)
+            self.assertEqual(mine.read_text(), '{"mine": 1}')
+            demo = Path(tmp) / "demo"
+            demo.mkdir()
+            (demo / "data.json").write_text('{"mine": 1}')
+            r = subprocess.run(["bash", str(ROOT / "wrap.sh"), "--demo", "--qa-only", "--out-dir", tmp], capture_output=True, text=True)
+            self.assertIn("was not made by ai-wrapped", r.stderr)
+            self.assertEqual((demo / "data.json").read_text(), '{"mine": 1}')
+
+    def test_incomplete_model_items_are_dropped(self):
+        ok = {"period": "Q1", "title": "T", "desc": "D"}
+        self.assertEqual(summarize.complete_items([ok, {"period": "Q2"}, None, {**ok, "desc": 3}], ("period", "title", "desc")), [ok])
+        self.assertEqual(summarize.complete_items("nope", ("a",)), [])
+
     def summarize(self, out, *args, **calls):
         with mock.patch.object(sys, "argv", ["summarize.py", "--out-dir", str(out), *args]), \
              mock.patch.multiple(summarize, **calls), mock.patch("builtins.print"):
-            summarize.main()
+            self.exit_code = summarize.main()
         return json.loads((out / "data.json").read_text())
 
     def test_no_model_is_called_by_default(self):
@@ -227,6 +279,7 @@ class TestPrivacyDefaults(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = self.run_scan(tmp)
             data = self.summarize(out, "--llm", "claude", call_claude=mock.Mock(side_effect=OSError("down")))
+            self.assertEqual(self.exit_code, 1)
             self.assertFalse(data["local_only"])
             self.assertNotIn("Bob", json.dumps(data))
 
@@ -239,6 +292,20 @@ class TestPrivacyDefaults(unittest.TestCase):
             self.assertTrue(data["local_only"])
             self.assertEqual(data["archetype"], "Builder with [REDACTED]")
         self.assertFalse(summarize.is_this_machine("https://127.evil.example/v1"))
+
+    def test_answer_is_found_among_other_braces(self):
+        raw = 'Using {tools}, status {"ok": true}\n```json\n{"archetype": "X {y}"}\n``` done {z}'
+        self.assertEqual(summarize.extract_json_object(raw), {"archetype": "X {y}"})
+        with self.assertRaises(ValueError):
+            summarize.extract_json_object('{"ok": true}')
+
+
+class TestWrapper(unittest.TestCase):
+    def test_flags_without_a_value_fail_clearly(self):
+        for flag in ("--theme", "--year", "--llm", "--author", "--code-dir"):
+            with self.subTest(flag):
+                r = subprocess.run(["bash", str(ROOT / "wrap.sh"), flag], capture_output=True, text=True)
+                self.assertEqual((r.returncode, r.stderr.strip()), (1, f"ERROR: {flag} needs a value."))
 
 
 if __name__ == "__main__":

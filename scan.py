@@ -16,7 +16,6 @@ Redaction is best effort: it cannot recognise names, clients or other private co
 from __future__ import annotations
 
 import argparse
-import glob
 import io
 import json
 import os
@@ -57,7 +56,7 @@ SECRET_RE = re.compile(
         # Private keys: the whole block, or everything after the header if the end is missing
         r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)",
         # Credentials inside URLs, and webhook URLs that are secrets themselves
-        r"\b[a-z][a-z0-9+.-]*://[^\s/@]*:[^\s/]+@[^\s'\"]+",
+        r"\b[a-z][a-z0-9+.-]{0,20}://[^\s/@:]{0,100}:[^\s/]{1,200}@[^\s'\"]+",
         r"https?://hooks\.slack\.com/[^\s'\"]+",
         r"https?://(?:\w+\.)?discord(?:app)?\.com/api/webhooks/[^\s'\"]+",
         # Known token formats
@@ -71,9 +70,13 @@ SECRET_RE = re.compile(
         r"\beyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}(?:\.[a-z0-9_-]*)?",
         r"\b(?:Bearer|Basic)\s+[a-z0-9._~+/=-]{16,}",
         # key = value and "key": "value", including names such as AWS_SECRET_ACCESS_KEY
-        r"[\w-]*(?:api[_-]?key|access[_-]?key|secret|token|password|passwd|pwd)[\w-]*['\"]?\s*[:=]\s*(?:\"[^\"]{4,}\"|'[^']{4,}'|[^\s'\",;]{6,})",
+        r"(?<![\w-])[\w-]{0,60}?(?:api[ _-]?key|access[_-]?key|secret|token|password|passwd|pwd)[\w-]{0,60}\\?['\"]?\s*[:=]\s*\\?(?:\"[^\"]{4,}\"|'[^']{4,}'|[^\s'\",;]{6,})",
+        # --password VALUE, "password is VALUE", curl -u user:pass
+        r"(?<![\w-])--?(?:api-?key|token|secret|password|passwd)\s+[^\s'\"]{4,}",
+        r"\b(?:password|passwd|passphrase) is [^\s]{4,}",
+        r"(?<=\s-u )[^\s:]{1,100}:[^\s]+",
         # Emails and IP addresses
-        r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}",
+        r"(?<![a-z0-9._%+-])[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,200}\.[a-z]{2,}",
         r"\b(?:\d{1,3}\.){3}\d{1,3}\b",
         r"(?<![\w:])(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?![\w:])",
         r"(?<![\w:])(?:[0-9a-f]{1,4}:){1,6}(?::[0-9a-f]{1,4}){1,6}(?![\w:])",
@@ -82,13 +85,17 @@ SECRET_RE = re.compile(
     )),
     re.IGNORECASE,
 )
+SCRUB_LIMIT = 2000  # excerpts are at most 220 characters, so matching more only costs time
 HOME_PATH_RE = re.compile(r"/(?:Users|home)/[^/\s'\"]+")
 
 
 def scrub(text: str, max_len: int = 220) -> str:
     if not text:
         return ""
-    cleaned = re.sub(r"\s+", " ", str(text)).strip()
+    cleaned = re.sub(r"\s+", " ", str(text)[: SCRUB_LIMIT * 4]).strip()
+    if len(cleaned) > SCRUB_LIMIT:
+        # Cut at a space, so half a secret is never left at the end
+        cleaned = cleaned[:SCRUB_LIMIT].rpartition(" ")[0] or cleaned[:max_len]
     cleaned = SECRET_RE.sub("[REDACTED]", cleaned)
     cleaned = HOME_PATH_RE.sub("~", cleaned)
     if len(cleaned) > max_len:
@@ -171,12 +178,22 @@ def open_jsonl_lines(path: Path):
                 errors="ignore",
             )
             assert proc.stdout is not None
-            for line in proc.stdout:
-                yield line
-            proc.wait(timeout=10)
-            return
+            try:
+                for line in proc.stdout:
+                    yield line
+            finally:  # also runs when the caller stops reading early
+                proc.stdout.close()
+                proc.kill()
+                proc.wait()
         except Exception:
             return
+
+
+def load_obj(line: str) -> dict:
+    obj = json.loads(line)
+    if not isinstance(obj, dict):
+        raise ValueError("not a JSON object")
+    return obj
 
 
 def extract_text_field(val: Any) -> str:
@@ -199,13 +216,24 @@ def extract_text_field(val: Any) -> str:
 def is_typed_text(text: str) -> bool:
     """False for empty text and for context that the tools inject as if the user had typed it."""
     t = text.strip()
-    return bool(t) and not t.startswith(("<", "# AGENTS.md instructions", "Caveat: The messages below"))
+    return bool(t) and not t.startswith(("<", "# AGENTS.md instructions", "Caveat: The messages below",
+                                        "[Request interrupted", "This session is being continued from a previous"))
+
+
+def codex_request(text: str) -> str:
+    """Drop the attachment list (file names, app text) that Codex puts in front of a typed request."""
+    if text.lstrip().startswith("# Files mentioned by the user:"):
+        parts = re.split(r"^#+ My request for Codex:?", text, maxsplit=1, flags=re.M)
+        return parts[1] if len(parts) > 1 else ""
+    return text
 
 
 def norm_project(raw: str) -> str:
     if not raw:
         return "Unfiled"
     p = raw.strip().strip("/")
+    if re.fullmatch(r"(?:-|)(?:Users|home)[-/][^-/]+", p):
+        return "Unfiled"  # the home folder itself: its name is the username
     # Handle Claude encoded path directories like -Users-alice-coding-myrepo
     if p.startswith("-Users-") or p.startswith("-home-"):
         segs = [s for s in p.split("-") if s]
@@ -242,6 +270,7 @@ def scan_claude(home: Path, year: int) -> tuple[list[dict], list[dict]]:
                 if not mtime_dt:
                     continue
                 msg_count = 0
+                has_turns = False
                 first_dt = None
                 first_prompt = ""
                 for line in open_jsonl_lines(fp):
@@ -249,13 +278,14 @@ def scan_claude(home: Path, year: int) -> tuple[list[dict], list[dict]]:
                     if not line:
                         continue
                     try:
-                        obj = json.loads(line)
+                        obj = load_obj(line)
                     except Exception:
                         continue
                     t = obj.get("type")
                     txt = ""
+                    has_turns = has_turns or t in ("user", "assistant")
                     if t in ("user", "assistant") and not obj.get("isMeta"):
-                        txt = extract_text_field((obj.get("message") or {}).get("content"))
+                        txt = extract_text_field(obj.get("message"))
                         if t == "user" and not is_typed_text(txt):
                             txt = ""
                         if txt.strip():
@@ -267,7 +297,7 @@ def scan_claude(home: Path, year: int) -> tuple[list[dict], list[dict]]:
                         if len(cleaned) >= 8:
                             first_prompt = cleaned
                 dt = first_dt or mtime_dt
-                if dt.year != year:
+                if dt.year != year or not has_turns:
                     continue
                 sessions.append({
                     "tool": "Claude Code",
@@ -282,7 +312,7 @@ def scan_claude(home: Path, year: int) -> tuple[list[dict], list[dict]]:
     if hist.is_file():
         for line in open_jsonl_lines(hist):
             try:
-                obj = json.loads(line)
+                obj = load_obj(line)
             except Exception:
                 continue
             dt = ts_to_local(obj.get("timestamp"))
@@ -354,7 +384,7 @@ def scan_codex(home: Path, year: int) -> tuple[list[dict], list[dict], int]:
                 for idx, line in enumerate(open_jsonl_lines(fp)):
                     if idx == 0 and line.strip():
                         try:
-                            meta = json.loads(line)
+                            meta = load_obj(line)
                             payload = meta.get("payload") or meta
                             dt = ts_to_local(payload.get("timestamp") or meta.get("timestamp")) or dt
                             if dt.year != year:
@@ -371,13 +401,15 @@ def scan_codex(home: Path, year: int) -> tuple[list[dict], list[dict], int]:
                     if '"role"' not in line or '"message"' not in line:
                         continue
                     try:
-                        obj = json.loads(line)
+                        obj = load_obj(line)
                     except Exception:
                         continue
                     pl = obj.get("payload") if isinstance(obj.get("payload"), dict) else obj
                     if pl.get("type") != "message" or pl.get("role") not in ("user", "assistant"):
                         continue
                     raw_txt = extract_text_field(pl.get("content"))
+                    if pl["role"] == "user":
+                        raw_txt = codex_request(raw_txt)
                     if not raw_txt.strip() or (pl["role"] == "user" and not is_typed_text(raw_txt)):
                         continue
                     msg_count += 1
@@ -400,13 +432,13 @@ def scan_codex(home: Path, year: int) -> tuple[list[dict], list[dict], int]:
     if hist.is_file():
         for line in open_jsonl_lines(hist):
             try:
-                obj = json.loads(line)
+                obj = load_obj(line)
             except Exception:
                 continue
             dt = ts_to_local(obj.get("ts") or obj.get("timestamp"))
             if not dt or dt.year != year:
                 continue
-            txt = scrub(obj.get("text") or "", 200)
+            txt = scrub(codex_request(obj.get("text") or ""), 200)
             if len(txt) >= 10 and not txt.startswith("/"):
                 prompts.append({
                     "tool": "Codex",
@@ -441,7 +473,7 @@ def scan_pi(home: Path, year: int) -> list[dict]:
             first_prompt = ""
             for idx, line in enumerate(open_jsonl_lines(fp)):
                 try:
-                    obj = json.loads(line)
+                    obj = load_obj(line)
                 except Exception:
                     continue
                 if idx == 0 and obj.get("type") == "session":
@@ -490,7 +522,7 @@ def scan_antigravity(home: Path, year: int) -> tuple[list[dict], list[dict]]:
             started = None
             for line in open_jsonl_lines(fp):
                 try:
-                    obj = json.loads(line)
+                    obj = load_obj(line)
                 except Exception:
                     continue
                 if started is None:
@@ -526,7 +558,7 @@ def scan_antigravity(home: Path, year: int) -> tuple[list[dict], list[dict]]:
     if hist.is_file():
         for line in open_jsonl_lines(hist):
             try:
-                obj = json.loads(line)
+                obj = load_obj(line)
             except Exception:
                 continue
             dt = ts_to_local(obj.get("timestamp") or obj.get("ts"))
@@ -560,23 +592,35 @@ def scan_cursor(home: Path, year: int) -> list[dict]:
         if not dt or dt.year != year:
             continue
         msgs = 0
+        first_prompt = ""
         for line in open_jsonl_lines(fp):
             if fp.suffix == ".txt":
                 msgs += line.strip() in ("user:", "assistant:")
                 continue
             try:
-                obj = json.loads(line)
+                obj = load_obj(line)
             except Exception:
                 continue
-            if obj.get("role") in ("user", "assistant") and extract_text_field(obj.get("message")).strip():
-                msgs += 1
+            if obj.get("role") not in ("user", "assistant"):
+                continue
+            raw_txt = extract_text_field(obj.get("message"))
+            if obj["role"] == "user":
+                m_query = re.search(r"<user_query>(.*?)</user_query>", raw_txt, re.S)
+                raw_txt = m_query.group(1) if m_query else raw_txt
+            if not raw_txt.strip() or (obj["role"] == "user" and not is_typed_text(raw_txt)):
+                continue
+            msgs += 1
+            if not first_prompt and obj["role"] == "user":
+                txt = scrub(raw_txt, 160)
+                if len(txt) >= 8:
+                    first_prompt = txt
         sessions.append({
             "tool": "Cursor",
             "kind": "subagent" if "subagents" in parts else "main",
             "project": norm_project("-" + parts[0] if parts[0].startswith(("Users-", "home-")) else parts[0]),
             "dt": dt,
             "msgs": msgs,
-            "label": "",
+            "label": first_prompt,
         })
     return sessions
 
@@ -635,21 +679,20 @@ def scan_git_commits(code_dirs: list[Path], year: int, author_regex: str | None)
     if not shutil.which("git"):
         return 0, 0
     if author_regex:
-        author_args = [f"--author={author_regex}"]
+        author_args, me = [f"--author={author_regex}"], None
     else:
-        author_args = []
+        author_args, me = [], set()
         for key in ("user.email", "user.name"):
             r = subprocess.run(["git", "config", "--global", key], text=True, capture_output=True)
             if r.stdout.strip():
-                author_args.append(f"--author={r.stdout.strip()}")
-        if not author_args:
+                me.add(r.stdout.strip().lower())
+        if not me:
             print("Note: no global git user.name or user.email, so commits were not counted (use --author).", file=sys.stderr)
             return 0, 0
-        author_args.append("--fixed-strings")
 
     seen_shas: set[str] = set()
     active_repos = 0
-    since = f"{year}-01-01"
+    since = f"{year}-01-01 00:00:00"  # without a time, git uses the current time of day
     until = f"{year}-12-31 23:59:59"
     for base in code_dirs:
         if not base.is_dir():
@@ -657,12 +700,16 @@ def scan_git_commits(code_dirs: list[Path], year: int, author_regex: str | None)
         for entry in sorted(base.iterdir()):
             if not (entry.is_dir() and (entry / ".git").is_dir()):
                 continue
-            cmd = ["git", "-C", str(entry), "rev-list", f"--since={since}", f"--until={until}", *author_args, "HEAD"]
+            cmd = ["git", "-C", str(entry), "log", "--format=%H%x09%ae%x09%an", f"--since={since}", f"--until={until}", *author_args, "HEAD"]
             try:
                 out = subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL, timeout=5)
             except Exception:
                 continue
-            shas = [s.strip() for s in out.splitlines() if s.strip()]
+            shas = []
+            for row in out.splitlines():
+                sha, email, name = row.split("\t", 2)
+                if me is None or email.lower() in me or name.lower() in me:
+                    shas.append(sha)
             if shas:
                 active_repos += 1
                 seen_shas.update(shas)
@@ -700,7 +747,6 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Scan local AI coding agent sessions for ai-wrapped.")
     ap.add_argument("--year", type=int, default=default_year(), help="Calendar year to analyze (default: this year, or last year during January)")
     ap.add_argument("--out-dir", default="output", help="Output directory for data.json and digests.json")
-    ap.add_argument("--handle", default=os.environ.get("USER", "Builder"), help="Display handle/name for cards")
     ap.add_argument("--code-dir", action="append", default=[], help="Code folder(s) to scan for authored git commits")
     ap.add_argument("--no-git", action="store_true", help="Skip scanning local git commits")
     ap.add_argument("--author", default=None, help="Git author filter regex (defaults to global git user.name/email)")
@@ -711,6 +757,12 @@ def main() -> int:
     home = Path.home()
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    for name, key in (("data.json", "headline_stats"), ("digests.json", "sampled_prompts")):
+        old = out_dir / name
+        if old.exists() and f'"{key}"' not in old.read_text(encoding="utf-8", errors="ignore"):
+            print(f"ERROR: {old} was not made by ai-wrapped, so it was left alone. Choose another --out-dir.", file=sys.stderr)
+            return 1
 
     all_sessions: list[dict] = []
     all_prompts: list[dict] = []
@@ -818,21 +870,30 @@ def main() -> int:
         })
 
     # Build default stats-only data.json (summarize.py enriches archetype, arc_chapters, milestones, wild_and_funny_queries)
-    peak_month = max(monthly_list, key=lambda x: x["total"])
+    # One chapter per quarter that has sessions, saying only what the counts show
+    quarters: dict[int, Counter[str]] = defaultdict(Counter)
+    for s in all_sessions:
+        quarters[(s["dt"].month - 1) // 3][s["tool"]] += 1
+    top_q = max(quarters, key=lambda q: sum(quarters[q].values()))
+    chapters = []
+    for q, by_tool in sorted(quarters.items()):
+        n = sum(by_tool.values())
+        title = "Full Velocity" if q == top_q else "Getting Started" if not chapters else "In the Mix"
+        chapters.append({"period": f"Q{q + 1}", "title": title,
+                         "desc": f"{n:,} session{'' if n == 1 else 's'}, mostly {by_tool.most_common(1)[0][0]}"})
+
     # Numbers only unless asked: prompts and project names can identify clients, people and private work
     if args.include_prompts:
-        q2_desc = f"Top projects: {', '.join(p for p, _ in projects.most_common(2)) or 'local repos'}"
         cards = [
             {
-                "category": "HIGHLIGHT",
+                "category": "LONGEST CHATS" if i < 3 else "OTHER HITS",
                 "tag": f"{s['tool']} · {MONTH_NAMES[s['dt'].month - 1]} {s['dt'].day}",
                 "quote": s["label"],
                 "sub": f"{s['project']} · {s['msgs']} messages",
             }
-            for s in sorted([x for x in all_sessions if x["kind"] == "main" and len(x["label"]) >= 18], key=lambda x: x["msgs"], reverse=True)[:6]
+            for i, s in enumerate(sorted([x for x in all_sessions if x["kind"] == "main" and len(x["label"]) >= 18], key=lambda x: x["msgs"], reverse=True)[:6])
         ]
     else:
-        q2_desc = "More tools, more tabs, more agents"
         cards = []
     if not cards:
         longest = max(all_sessions, key=lambda s: s["msgs"])
@@ -848,10 +909,10 @@ def main() -> int:
                 ("THE EXTREMES", "Longest conversation", f"{longest['msgs']:,} messages", f"{longest['tool']} · {MONTH_NAMES[ld.month - 1]} {ld.day}"),
                 ("THE EXTREMES", "Go-to tool", top_tool, f"{top_count:,} sessions, {100 * top_count / total_sessions:.0f}% of the total"),
             )
+            if quote != "0 messages"
         ]
     data = {
         "year": args.year,
-        "handle": args.handle,
         "local_only": True,  # summarize.py clears this if anything is sent to a hosted model
         "archetype": "The Local-First AI Builder",
         "tagline": f"{total_sessions:,} sessions across {len(tools_list)} AI tools — counted from the logs on my own machine.",
@@ -874,12 +935,7 @@ def main() -> int:
         },
         "tools": tools_list,
         "monthly": monthly_list,
-        "arc_chapters": [
-            {"period": "Q1", "title": "Getting Started", "desc": "Early chats and workflow experiments"},
-            {"period": "Q2", "title": "Building Momentum", "desc": q2_desc},
-            {"period": "Q3", "title": "Daily Driver", "desc": f"{streak_days}-day streak kicking into gear"},
-            {"period": "Q4", "title": "Full Velocity", "desc": f"Peaked in {peak_month['month']} with {peak_month['total']:,} sessions"},
-        ],
+        "arc_chapters": chapters,
         "wild_and_funny_queries": cards,
         "cta": {
             "headline": f"Generate your own {args.year} AI Wrapped — runs on your machine",
