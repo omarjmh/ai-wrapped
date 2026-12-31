@@ -747,6 +747,17 @@ def compute_streak(active_days: list[str]) -> tuple[int, str]:
     return best, f"{fmt(best_range[0])} → {fmt(best_range[1])}"
 
 
+def pick_archetype(main_sessions: int, sub_sessions: int, late_night_pct: float, tools: Counter[str]) -> str:
+    """A title the numbers support, for when no model writes one."""
+    if sub_sessions > main_sessions:
+        return "The Subagent Commander"
+    if late_night_pct >= 30:
+        return "The Midnight Builder"
+    if len(tools) >= 4:
+        return "The Tool Collector"
+    return f"The {tools.most_common(1)[0][0]} Regular"
+
+
 def build_chapters(sessions: list[dict]) -> list[dict]:
     """The year in up to 5 chapters, saying only what the counts show.
 
@@ -946,8 +957,7 @@ def main() -> int:
         ]
     data = {
         "year": args.year,
-        "local_only": True,  # summarize.py clears this if anything is sent to a hosted model
-        "archetype": "The Local-First AI Builder",
+        "archetype": pick_archetype(main_sessions, sub_sessions, late_night_pct, tool_counts),
         "tagline": f"{total_sessions:,} sessions across {len(tools_list)} AI tools — counted from the logs on my own machine.",
         "headline_stats": {
             "total_sessions": total_sessions,

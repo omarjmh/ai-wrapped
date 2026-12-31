@@ -195,8 +195,7 @@ def main() -> int:
         backend, f"{urlparse(base).hostname}{' (this machine)' if local else ''}")
     print(f"Sending scrubbed prompt excerpts, project names and stats to {dest}...", flush=True)
     if not local:
-        # Written before the call: a failed request may still have sent the data
-        data["local_only"] = False
+        # Changed before the call: a failed request may still have sent the data, so do not claim it ran locally
         data["cta"]["headline"] = f"Generate your own {data['year']} AI Wrapped — in a few minutes"
         data_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     try:

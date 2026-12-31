@@ -127,6 +127,13 @@ class TestScan(unittest.TestCase):
                 for max_len in (160, 200):
                     self.assertNotIn("ZZ", scan.scrub(text, max_len))
 
+    def test_archetype_follows_the_numbers(self):
+        tools = scan.Counter({"Codex": 5, "Pi": 1})
+        self.assertEqual(scan.pick_archetype(1, 2, 50, tools), "The Subagent Commander")
+        self.assertEqual(scan.pick_archetype(2, 1, 50, tools), "The Midnight Builder")
+        self.assertEqual(scan.pick_archetype(2, 1, 5, scan.Counter("abcd")), "The Tool Collector")
+        self.assertEqual(scan.pick_archetype(2, 1, 5, tools), "The Codex Regular")
+
     def test_chapters_fit_the_time_the_logs_cover(self):
         def periods(*days):
             chapters = scan.build_chapters([{"dt": datetime(2026, m, d), "tool": "Codex"} for m, d in days])
@@ -302,14 +309,14 @@ class TestPrivacyDefaults(unittest.TestCase):
             with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "x", "OPENAI_BASE_URL": "https://example.com/v1"}):
                 data = self.summarize(out, call_claude=never, call_codex=never, call_openai_compat=never)
             never.assert_not_called()
-            self.assertTrue(data["local_only"])
+            self.assertIn("runs on your machine", data["cta"]["headline"])
 
     def test_hosted_model_drops_the_local_claim_even_when_it_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = self.run_scan(tmp)
             data = self.summarize(out, "--llm", "claude", call_claude=mock.Mock(side_effect=OSError("down")))
             self.assertEqual(self.exit_code, 1)
-            self.assertFalse(data["local_only"])
+            self.assertNotIn("your machine", data["cta"]["headline"])
             self.assertNotIn("Bob", json.dumps(data))
 
     def test_model_on_this_machine_keeps_the_local_claim(self):
@@ -318,7 +325,7 @@ class TestPrivacyDefaults(unittest.TestCase):
             reply = json.dumps({"archetype": "Builder with alice@example.com"})
             data = self.summarize(out, "--llm", "openai", "--base-url", "http://127.0.0.1:11434/v1",
                                   call_openai_compat=mock.Mock(return_value=reply))
-            self.assertTrue(data["local_only"])
+            self.assertIn("runs on your machine", data["cta"]["headline"])
             self.assertEqual(data["archetype"], "Builder with [REDACTED]")
         self.assertFalse(summarize.is_this_machine("https://127.evil.example/v1"))
 

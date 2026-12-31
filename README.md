@@ -86,8 +86,6 @@ Off by default: the video then shows numbers only, with no prompts or project na
 - **`auto`** — the first available of `openai` (if `OPENAI_API_KEY` is set), `claude`, `codex`
 - **`none`** *(default)* — no model
 
-The "100% LOCAL" badge in the video disappears when a hosted model was used.
-
 ### 3. Browser Preview (`preview.py`)
 Writes `output/preview.html`, a single file with your numbers and the animation inside. Its content security policy makes the browser block every network request from the page. It contains the same details as the video, so check it before you share the file. The preview has no sound.
 

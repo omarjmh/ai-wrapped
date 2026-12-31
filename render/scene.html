@@ -220,7 +220,7 @@ function drawBg(t){
 const tone=(bg,ink)=>`background:${bg};color:${ink}`;
 // 1 hook
 const everyDot=N===TOTAL?'Every dot is one of them.':TOTAL>N?`One dot is about ${(TOTAL/N).toFixed(1)} sessions.`:'';
-$('s1').innerHTML=`<div class="abs pill mono" id="hk0" style="left:${L}px;top:96px;font-size:34px;padding:14px 30px;${tone(C.a2,C.on2)}">${esc(D.year)} AI WRAPPED${D.local_only===true?' · 100% LOCAL':''}</div>
+$('s1').innerHTML=`<div class="abs pill mono" id="hk0" style="left:${L}px;top:96px;font-size:34px;padding:14px 30px;${tone(C.a2,C.on2)}">${esc(D.year)} AI WRAPPED</div>
  <div class="abs h" id="hk1" style="left:${L-6}px;top:806px;font-size:150px">AI sessions</div><div class="abs" id="hk2" style="right:${1920-Math.max(1500,hook.right)}px;top:892px;font-size:46px;font-weight:700;letter-spacing:-.025em">${everyDot}</div>`;
 // 2a tools
 $('s2').innerHTML=`<div class="abs h mask" style="left:${L-4}px;top:92px;font-size:92px"><span id="t2">Sorted by the tool that ran them</span></div>`;
