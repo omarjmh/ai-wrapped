@@ -13,6 +13,7 @@ from unittest import mock
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import preview
 import scan
 import summarize
 
@@ -328,7 +329,66 @@ class TestPrivacyDefaults(unittest.TestCase):
             summarize.extract_json_object('{"ok": true}')
 
 
+class TestPreview(unittest.TestCase):
+    def test_data_cannot_break_out_of_the_page(self):
+        data = json.loads((ROOT / "example-data.json").read_text())
+        data["tagline"] = "</script><script>alert(1)</script> /*PAYLOAD*/null"
+        page = preview.build_page(data, "acid", "./wrap.sh --video")
+        self.assertEqual(page.count("</script>"), 1)
+        self.assertIn("default-src 'none'", page)
+
+    def test_unrelated_preview_and_broken_data_are_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            page, data = Path(tmp) / "preview.html", Path(tmp) / "data.json"
+            page.write_text("mine")
+            with mock.patch.object(sys, "argv", ["preview.py", "--out-dir", tmp]), mock.patch("builtins.print"):
+                data.write_text((ROOT / "example-data.json").read_text())
+                self.assertEqual(preview.main(), 1)
+                self.assertEqual(page.read_text(), "mine")
+                for broken in ("{oops", "[]", '{"year": 2026}'):
+                    data.write_text(broken)
+                    self.assertEqual(preview.main(), 1)
+
+
 class TestWrapper(unittest.TestCase):
+    def wrap(self, out, *args, path=None, home=None):
+        env = {**os.environ, "HOME": str(home or out), "SSH_CONNECTION": "x"}  # as over SSH: never opens a browser
+        if path:
+            env["PATH"] = path
+        return subprocess.run(["bash", str(ROOT / "wrap.sh"), "--out-dir", str(out), *args], capture_output=True, text=True, env=env)
+
+    def test_preview_needs_only_python_and_video_says_what_is_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tools = Path(tmp) / "bin"
+            tools.mkdir()
+            for name in ("bash", "python3", "dirname", "mkdir", "grep", "cp", "cat", "uname"):
+                (tools / name).symlink_to(sys.executable if name == "python3" else shutil.which(name))
+            out = Path(tmp) / "my out"
+            r = self.wrap(out, "--demo", path=str(tools))
+            self.assertEqual((r.returncode, r.stderr), (0, ""))
+            self.assertIn("3,420 sessions in 5 tools", r.stdout)
+            self.assertTrue((out / "demo" / "preview.html").exists())
+            r = self.wrap(out, "--demo", "--video", path=str(tools))
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("Node.js 20.11+", r.stderr)
+            self.assertIn("FFmpeg", r.stderr)
+
+    def test_edits_survive_preview_and_scans_replace_them(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home, out = Path(tmp) / "home", Path(tmp) / "out"
+            proj = home / ".claude" / "projects" / "-Users-alice-coding-app"
+            proj.mkdir(parents=True)
+            (proj / "s.jsonl").write_text(json.dumps({"type": "user", "timestamp": "2026-12-20T18:00:00Z", "message": {"content": "Hello there"}}) + "\n")
+            self.assertEqual(self.wrap(out, "--preview", home=home).returncode, 1)  # nothing to show yet
+            self.assertEqual(self.wrap(out, "--year", "2026", "--no-git", home=home).returncode, 0)
+            data = json.loads((out / "data.json").read_text())
+            (out / "data.json").write_text(json.dumps({**data, "archetype": "Edited By Hand"}))
+            self.assertIn("Edited By Hand", self.wrap(out, "--preview", home=home).stdout)
+            self.assertIn("Edited By Hand", (out / "preview.html").read_text())
+            r = self.wrap(out, "--preview", "--year", "2025", home=home)
+            self.assertIn("cannot be combined", r.stderr)
+            self.assertNotIn("Edited By Hand", self.wrap(out, "--year", "2026", "--no-git", home=home).stdout)
+
     def test_flags_without_a_value_fail_clearly(self):
         for flag in ("--theme", "--year", "--llm", "--author", "--code-dir"):
             with self.subTest(flag):

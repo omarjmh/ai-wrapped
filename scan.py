@@ -1009,13 +1009,9 @@ def main() -> int:
     (out_dir / "data.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
     (out_dir / "digests.json").write_text(json.dumps(digests, indent=2), encoding="utf-8")
 
-    print(f"Scanned {args.year}: {total_sessions:,} sessions ({main_sessions:,} main + {sub_sessions:,} subagent), {total_msgs:,} messages across {len(tools_list)} tools.")
-    print(f"Active days: {len(day_counts)} | Longest streak: {streak_days}d ({streak_range}) | Peak: {peak_hour_label} | Late night: {late_night_pct}%")
-    if commits:
-        print(f"Git commits: {commits:,} unique commits across {active_repos} repos.")
     if skipped_zst:
         print(f"Note: {skipped_zst} compressed Codex .zst files were counted by date/filename only (install zstd to read inside them).")
-    print(f"Wrote {out_dir / 'data.json'} and {out_dir / 'digests.json'}")
+    print(f"Scanned {args.year}: {total_sessions:,} session{'' if total_sessions == 1 else 's'}. Wrote {out_dir / 'data.json'}")
     return 0
 
 

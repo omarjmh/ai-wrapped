@@ -1,0 +1,73 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<!-- made by ai-wrapped -->
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- The browser itself blocks every network request from this page and the animation inside it -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src 'self'">
+<title>AI Wrapped</title>
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:#050505;color:#eee;font:600 14px -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Arial,sans-serif;overflow:hidden}
+#stage{position:absolute;overflow:hidden;cursor:pointer}
+#stage iframe{width:1920px;height:1080px;border:0;transform-origin:0 0;pointer-events:none;display:block}
+#bar{position:absolute;left:0;right:0;bottom:0;height:56px;padding:0 16px;display:flex;align-items:center;gap:12px;background:#111}
+button,select{font:inherit;color:inherit;background:#262626;border:1px solid #3a3a3a;border-radius:8px;height:34px;padding:0 12px;cursor:pointer;white-space:nowrap}
+button:hover,select:hover{background:#333}
+#play{width:76px}
+#seek{flex:1;min-width:80px;accent-color:#cf0}
+#time{font-variant-numeric:tabular-nums;color:#aaa;min-width:84px;text-align:right}
+#err{position:absolute;inset:0 0 56px;display:none;place-items:center;text-align:center;padding:40px;font-size:18px}
+:fullscreen #bar{display:none}
+@media(max-width:820px){#cmd,#time{display:none}}
+</style></head><body>
+<div id="stage"></div><div id="err" role="alert"></div>
+<div id="bar">
+<button id="play">Pause</button><button id="again">Replay</button>
+<button id="prev" title="Previous scene (left arrow)" aria-label="Previous scene">&#8592;</button><button id="next" title="Next scene (right arrow)" aria-label="Next scene">&#8594;</button>
+<input id="seek" type="range" min="0" max="45" step="0.01" value="0" aria-label="Position"><span id="time"></span>
+<select id="theme" aria-label="Theme"><option>editorial</option><option>acid</option><option>solar</option><option>synth</option></select>
+<button id="full" title="Fullscreen (F)">Fullscreen</button><button id="cmd" title="Copies the command that makes the MP4 in this theme">Copy video command</button>
+</div>
+<script>
+const {scene:SCENE,data:DATA,theme:THEME,command:COMMAND}=/*PAYLOAD*/null;
+const $=id=>document.getElementById(id),BAR=56;
+let win=null,duration=45,stills=[],t=0,playing=!matchMedia('(prefers-reduced-motion: reduce)').matches,last=0,load=0;
+const fail=m=>{$('err').textContent='The preview could not be drawn: '+m;$('err').style.display='grid';playing=false};
+function fit(){
+  const h=innerHeight-(document.fullscreenElement?0:BAR),k=Math.min(innerWidth/1920,h/1080),s=$('stage').style,f=$('stage').querySelector('iframe:last-child');
+  s.width=1920*k+'px';s.height=1080*k+'px';s.left=(innerWidth-1920*k)/2+'px';s.top=(h-1080*k)/2+'px';if(f)f.style.transform=`scale(${k})`;
+}
+function show(){
+  if(win)win.renderAt(Math.min(t,duration-.001));
+  $('seek').value=t;$('time').textContent=`${t.toFixed(1)} / ${duration.toFixed(0)} s`;$('play').textContent=playing?'Pause':'Play';
+}
+function open_(theme){
+  // The scene reads its data and theme once, at load, so a new theme means a new frame
+  const id=++load,f=document.createElement('iframe'),js=JSON.stringify([DATA,theme]).replace(/</g,'\\u003c');
+  win=null;f.title='AI Wrapped animation';$('err').style.display='none';
+  f.srcdoc=SCENE.replace('<head>',()=>`<head><script>[window.DATA,window.THEME_NAME]=${js};window.onerror=m=>{window.SCENE_ERROR=m}<\/script>`);
+  f.onload=()=>{
+    if(id!==load)return;
+    const w=f.contentWindow;if(w.SCENE_ERROR||!w.renderAt)return fail(w.SCENE_ERROR||'unknown error');
+    win=w;duration=w.CUES.duration;stills=w.STILLS.map(s=>s[1]);$('seek').max=duration;last=0;show();
+  };
+  $('stage').replaceChildren(f);fit();
+}
+function tick(now){
+  if(win&&playing){t+=last?Math.min(.25,(now-last)/1000):0;if(t>=duration){t=duration;playing=false}try{show()}catch(e){fail(e.message)}}
+  last=now;requestAnimationFrame(tick);
+}
+const toggle=()=>{if(t>=duration)t=0;playing=!playing;show()},replay=()=>{t=0;playing=true;show()};
+// Jumps land on the frame where each scene is complete, and pause there for a screenshot
+const jump=d=>{const s=d>0?stills.find(x=>x>t+.05):stills.filter(x=>x<t-.05).pop();if(s!==undefined)t=s;playing=false;show()};
+const full=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
+$('play').onclick=$('stage').onclick=toggle;$('again').onclick=replay;$('prev').onclick=()=>jump(-1);$('next').onclick=()=>jump(1);$('full').onclick=full;
+$('seek').oninput=e=>{t=+e.target.value;playing=false;show()};
+$('theme').value=THEME;$('theme').onchange=e=>{open_(e.target.value);e.target.blur()};
+$('cmd').onclick=async()=>{const c=`${COMMAND} --theme ${$('theme').value}`;
+  try{await navigator.clipboard.writeText(c);$('cmd').textContent='Copied';setTimeout(()=>$('cmd').textContent='Copy video command',1500)}catch{prompt('Run this in the ai-wrapped folder:',c)}};
+addEventListener('keydown',e=>{
+  if(e.metaKey||e.ctrlKey||e.altKey||/^(SELECT|BUTTON)$/.test(e.target.tagName)&&(e.key===' '||e.target.tagName==='SELECT'))return;
+  const f={' ':toggle,ArrowRight:()=>jump(1),ArrowLeft:()=>jump(-1),r:replay,f:full}[e.key];if(f){e.preventDefault();f()}});
+addEventListener('resize',fit);document.addEventListener('fullscreenchange',fit);
+open_(THEME);requestAnimationFrame(tick);
+</script></body></html>

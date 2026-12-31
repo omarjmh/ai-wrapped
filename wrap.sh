@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# ai-wrapped — generate a high-contrast 1080p Year in Review video from your local AI coding history.
+# ai-wrapped — your Year in Review from your local AI coding history: in the browser first, as a video if you want one.
 # Everything stays on this machine unless you turn on the optional --llm step.
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -11,34 +11,45 @@ LLM=""
 MODEL=""
 BASE_URL=""
 OUT_DIR="$ROOT/output"
+MODE="preview"   # preview, video or qa
 DEMO=0
-REVIEW_ONLY=0
-RENDER_ONLY=0
+OPEN=1
+REUSE=0          # 1: use the existing data.json, never scan
+NEW_DATA=0       # 1: an option asks for different data, so scan again
 NO_GIT=0
 INCLUDE_PROMPTS=0
 GIT_ARGS=()
-QA_ONLY=0
 
 usage() {
   cat <<'EOF'
 Usage: ./wrap.sh [options]
 
-Options:
-  --year YYYY          Calendar year to analyze (default: this year; last year during January)
+With no options: scan your local AI history, print the numbers and play your Wrapped in the browser.
+That needs only Python. Nothing is uploaded.
+
+What to make:
+  --video              Make the 1080p MP4. Reuses your last results; needs Node.js, FFmpeg and Chrome
+  --preview            Show your last results again without scanning (after editing output/data.json)
+  --demo               Use sample data instead of your files (add --video for the sample video)
+  --no-open            Write the preview without opening the browser (also: --review)
   --theme NAME         Color theme: editorial (default), acid, solar, synth
-  --llm BACKEND        Write copy and pick quotes with a model: claude, codex, openai, auto
-                       (default: none). SENDS scrubbed prompt excerpts and project names to it
-  --include-prompts    Without --llm: show your own prompts and project names in the video
-  --model NAME         Optional model override for the LLM step
-  --base-url URL       OpenAI-compatible API base URL (Ollama, vLLM, etc.); implies --llm openai
   --out-dir DIR        Output directory (default: ./output)
+
+What to count (each of these starts a new scan):
+  --year YYYY          Calendar year (default: this year; last year during January)
   --no-git             Skip counting local git commits
   --author PATTERN     Count commits by this git author (default: your global git name and email)
   --code-dir DIR       Folder that contains your repos; repeatable (default: ~/coding, ~/code, ~/projects...)
-  --demo               Render immediately from example-data.json (touches none of your files)
-  --review             Stop after writing output/data.json so you can inspect/edit before rendering
-  --render-only        Skip scan/LLM and render video from existing output/data.json
-  --qa-only            Render 8 keyframe PNGs into output/qa-frames/ without encoding the full MP4
+  --include-prompts    Show your own prompts and project names
+
+Written copy and quotes from a model (also a new scan):
+  --llm BACKEND        claude, codex, openai or auto (default: none).
+                       SENDS scrubbed prompt excerpts and project names to it
+  --model NAME         Optional model override
+  --base-url URL       OpenAI-compatible API base URL (Ollama, vLLM, etc.); implies --llm openai
+
+  --render-only        Like --video, but never scans
+  --qa-only            Render 8 keyframe PNGs from your last results into output/qa-frames/
   -h, --help           Show this help
 EOF
 }
@@ -49,19 +60,21 @@ while [[ $# -gt 0 ]]; do
       [[ $# -ge 2 && -n "$2" ]] || { echo "ERROR: $1 needs a value." >&2; exit 1; } ;;
   esac
   case "$1" in
-    --year) YEAR="$2"; shift 2 ;;
+    --year) YEAR="$2"; NEW_DATA=1; shift 2 ;;
     --theme) THEME="$2"; shift 2 ;;
-    --llm) LLM="$2"; shift 2 ;;
-    --model) MODEL="$2"; shift 2 ;;
-    --base-url) BASE_URL="$2"; shift 2 ;;
+    --llm) LLM="$2"; NEW_DATA=1; shift 2 ;;
+    --model) MODEL="$2"; NEW_DATA=1; shift 2 ;;
+    --base-url) BASE_URL="$2"; NEW_DATA=1; shift 2 ;;
     --out-dir) OUT_DIR="$2"; shift 2 ;;
-    --no-git) NO_GIT=1; shift ;;
-    --author|--code-dir) GIT_ARGS+=("$1=$2"); shift 2 ;;
-    --include-prompts) INCLUDE_PROMPTS=1; shift ;;
+    --no-git) NO_GIT=1; NEW_DATA=1; shift ;;
+    --author|--code-dir) GIT_ARGS+=("$1=$2"); NEW_DATA=1; shift 2 ;;
+    --include-prompts) INCLUDE_PROMPTS=1; NEW_DATA=1; shift ;;
     --demo) DEMO=1; shift ;;
-    --review) REVIEW_ONLY=1; shift ;;
-    --render-only) RENDER_ONLY=1; shift ;;
-    --qa-only) QA_ONLY=1; shift ;;
+    --video) MODE="video"; shift ;;
+    --preview) REUSE=1; shift ;;
+    --no-open|--review) OPEN=0; shift ;;
+    --render-only) MODE="video"; REUSE=1; shift ;;
+    --qa-only) MODE="qa"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage; exit 1 ;;
   esac
@@ -71,31 +84,49 @@ if [[ -z "$LLM" ]]; then
   if [[ -n "$BASE_URL" ]]; then LLM="openai"; else LLM="none"; fi
 fi
 case "$THEME" in editorial|acid|solar|synth) ;; *) echo "Unknown theme: $THEME (use editorial, acid, solar or synth)" >&2; exit 1 ;; esac
+if [[ "$NEW_DATA" -eq 1 && ( "$REUSE" -eq 1 || "$DEMO" -eq 1 ) ]]; then
+  echo "ERROR: --preview, --render-only and --demo do not scan, so they cannot be combined with options that change what is counted." >&2; exit 1
+fi
 
 # Check the tools first, so a long scan never ends in a missing dependency
-command -v python3 >/dev/null || { echo "ERROR: Python 3.10+ is required." >&2; exit 1; }
-if [[ "$REVIEW_ONLY" -eq 0 ]]; then
-  command -v node >/dev/null || { echo "ERROR: Node.js 20.11+ is required to render the video." >&2; exit 1; }
-  node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>20||(a===20&&b>=11)?0:1)' \
-    || { echo "ERROR: Node.js 20.11+ is required to render the video (found $(node -v))." >&2; exit 1; }
-  if [[ "$QA_ONLY" -eq 0 ]]; then
-    command -v ffmpeg >/dev/null || { echo "ERROR: ffmpeg is required (e.g. brew install ffmpeg)." >&2; exit 1; }
-    python3 -c 'import numpy' 2>/dev/null || echo "Note: numpy is not installed, so the video will be silent. For sound: python3 -m pip install numpy"
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null || { echo "ERROR: Python 3.9+ is required." >&2; exit 1; }
+if [[ "$MODE" != "preview" ]]; then
+  MISSING=()
+  node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>20||(a===20&&b>=11)?0:1)' 2>/dev/null \
+    || MISSING+=("Node.js 20.11+ (Mac: brew install node)")
+  [[ "$MODE" == "qa" ]] || command -v ffmpeg >/dev/null || MISSING+=("FFmpeg (Mac: brew install ffmpeg, Debian/Ubuntu: sudo apt install ffmpeg)")
+  if [[ ${#MISSING[@]} -gt 0 ]]; then
+    echo "ERROR: making the video needs:" >&2
+    printf '  - %s\n' "${MISSING[@]}" >&2
+    echo "Without them, ./wrap.sh still shows your Wrapped in the browser." >&2
+    exit 1
   fi
+  [[ "$MODE" == "qa" ]] || python3 -c 'import numpy' 2>/dev/null || echo "Note: numpy is not installed, so the video will be silent. For sound: python3 -m pip install numpy"
 fi
+
+# The command that makes a video of exactly these results, shown in the terminal and in the preview
+mkdir -p "$OUT_DIR"
+OUT_DIR="$(cd "$OUT_DIR" && pwd)"
+WHERE=""
+[[ "$OUT_DIR" != "$ROOT/output" ]] && WHERE=" --out-dir $(printf '%q' "$OUT_DIR")"
+VIDEO_CMD="./wrap.sh --video$WHERE"
+[[ "$DEMO" -eq 1 ]] && VIDEO_CMD="$VIDEO_CMD --demo"
 
 # The demo gets its own folder so it never overwrites your data.json
 [[ "$DEMO" -eq 1 ]] && OUT_DIR="$OUT_DIR/demo"
 mkdir -p "$OUT_DIR"
+DATA="$OUT_DIR/data.json"
+if [[ -e "$DATA" ]] && ! grep -q '"headline_stats"' "$DATA"; then
+  echo "ERROR: $DATA was not made by ai-wrapped, so it was left alone. Choose another --out-dir." >&2; exit 1
+fi
 
 if [[ "$DEMO" -eq 1 ]]; then
-  echo "==> Demo mode: copying example-data.json to $OUT_DIR/data.json"
-  if [[ -e "$OUT_DIR/data.json" ]] && ! grep -q '"headline_stats"' "$OUT_DIR/data.json"; then
-    echo "ERROR: $OUT_DIR/data.json was not made by ai-wrapped, so it was left alone. Choose another --out-dir." >&2; exit 1
-  fi
-  cp "$ROOT/example-data.json" "$OUT_DIR/data.json"
-elif [[ "$RENDER_ONLY" -eq 0 ]]; then
-  echo "==> Step 1/3: Scanning local AI sessions (can take a minute or two)..."
+  cp "$ROOT/example-data.json" "$DATA"
+elif [[ "$REUSE" -eq 1 || ( "$MODE" != "preview" && "$NEW_DATA" -eq 0 && -f "$DATA" ) ]]; then
+  [[ -f "$DATA" ]] || { echo "ERROR: $DATA not found. Run ./wrap.sh first." >&2; exit 1; }
+  echo "==> Using your last results from $DATA (run ./wrap.sh to scan again)"
+else
+  echo "==> Scanning local AI sessions (can take a minute or two)..."
   SCAN_ARGS=(--out-dir "$OUT_DIR")
   [[ -n "$YEAR" ]] && SCAN_ARGS+=(--year "$YEAR")
   [[ "$INCLUDE_PROMPTS" -eq 1 ]] && SCAN_ARGS+=(--include-prompts)
@@ -103,40 +134,48 @@ elif [[ "$RENDER_ONLY" -eq 0 ]]; then
   # The + form keeps an empty array safe on macOS bash 3.2
   python3 "$ROOT/scan.py" "${SCAN_ARGS[@]}" ${GIT_ARGS[@]+"${GIT_ARGS[@]}"}
 
-  echo "==> Step 2/3: Archetype, arc & highlights (llm=$LLM)..."
-  SUM_ARGS=(--out-dir "$OUT_DIR" --llm "$LLM")
-  [[ -n "$MODEL" ]] && SUM_ARGS+=(--model "$MODEL")
-  [[ -n "$BASE_URL" ]] && SUM_ARGS+=(--base-url "$BASE_URL")
-  python3 "$ROOT/summarize.py" "${SUM_ARGS[@]}"
-
-  if [[ "$REVIEW_ONLY" -eq 1 ]]; then
-    echo ""
-    echo "Review & edit $OUT_DIR/data.json before rendering to verify nothing private is included."
-    echo "When ready, run: ./wrap.sh --render-only --theme $THEME --out-dir \"$OUT_DIR\""
-    exit 0
+  if [[ "$LLM" != "none" ]]; then
+    echo "==> Writing copy and picking quotes (llm=$LLM)..."
+    SUM_ARGS=(--out-dir "$OUT_DIR" --llm "$LLM")
+    [[ -n "$MODEL" ]] && SUM_ARGS+=(--model "$MODEL")
+    [[ -n "$BASE_URL" ]] && SUM_ARGS+=(--base-url "$BASE_URL")
+    python3 "$ROOT/summarize.py" "${SUM_ARGS[@]}"
   fi
 fi
 
-if [[ ! -f "$OUT_DIR/data.json" ]]; then
-  echo "ERROR: $OUT_DIR/data.json not found. Run ./wrap.sh without --render-only first." >&2
-  exit 1
+if [[ "$MODE" == "preview" ]]; then
+  python3 "$ROOT/preview.py" --out-dir "$OUT_DIR" --theme "$THEME" --command "$VIDEO_CMD"
+  PAGE="$OUT_DIR/preview.html"
+  OPENER=""
+  if [[ "$OPEN" -eq 1 && -z "${SSH_CONNECTION:-}" ]]; then
+    if [[ "$(uname)" == "Darwin" ]]; then OPENER="open"
+    elif command -v wslview >/dev/null; then OPENER="wslview"
+    elif [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v xdg-open >/dev/null; then OPENER="xdg-open"
+    fi
+  fi
+  if [[ -n "$OPENER" ]] && "$OPENER" "$PAGE" >/dev/null 2>&1; then
+    echo "Playing in your browser: $PAGE"
+  else
+    echo "Open this file in your browser to play it: $PAGE"
+  fi
+  [[ "$DEMO" -eq 1 ]] || echo "To change anything, edit $DATA and run ./wrap.sh --preview$WHERE"
+  echo "Want the video? $VIDEO_CMD"
+  exit 0
 fi
 
-echo "==> Step 3/3: Rendering $THEME theme video..."
-
 if [[ ! -d "$ROOT/render/node_modules/playwright-core" ]]; then
-  echo "    Installing playwright-core in render/ (uses your existing Chrome, no browser download)..."
+  echo "==> Installing playwright-core in render/ (uses your existing Chrome, no browser download)..."
   (cd "$ROOT/render" && npm ci --no-audit --no-fund)
 fi
 
-if [[ "$QA_ONLY" -eq 1 ]]; then
-  node "$ROOT/render/render.mjs" qa --data "$OUT_DIR/data.json" --out-dir "$OUT_DIR" --theme "$THEME"
+if [[ "$MODE" == "qa" ]]; then
+  node "$ROOT/render/render.mjs" qa --data "$DATA" --out-dir "$OUT_DIR" --theme "$THEME"
   echo "Done! Inspect keyframe PNGs in $OUT_DIR/qa-frames/"
   exit 0
 fi
 
-node "$ROOT/render/render.mjs" full --data "$OUT_DIR/data.json" --out-dir "$OUT_DIR" --theme "$THEME"
-
+echo "==> Rendering the $THEME video (a minute or two)..."
+node "$ROOT/render/render.mjs" full --data "$DATA" --out-dir "$OUT_DIR" --theme "$THEME"
 echo ""
 echo "Done! Your video is in $OUT_DIR (exact path above)."
-echo "Before posting publicly, review $OUT_DIR/data.json and watch the video once to verify no private details appear."
+echo "Watch it once before posting, to check that nothing private appears."

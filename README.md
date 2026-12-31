@@ -1,6 +1,8 @@
 # ai-wrapped
 
-Turn your local AI coding history into a **high-contrast 1080p Year in Review video** built to pop off X's dark-mode timeline. **By default everything runs on your machine and nothing is uploaded.**
+See your year of AI coding as an animated **Year in Review**, right in your browser. Turn it into a 1080p video for X if you like it.
+
+**It needs only Python, and by default nothing is uploaded.**
 
 ![The demo video: session count, tools, monthly chart and archetype](docs/demo.gif)
 
@@ -16,31 +18,32 @@ cd ai-wrapped
 ./wrap.sh
 ```
 
-You need Python 3.10+, Node.js 20.11+, Chrome and FFmpeg ([details](#requirements)). Scanning and rendering take a few minutes. During January it wraps last year; use `--year` to pick another.
+This reads your local AI logs, prints your numbers, and plays your Wrapped in the browser. The scan can take a minute or two. You need Python 3.9+, which already comes with git on a Mac.
 
-Want to preview the video in a minute or two without touching your own history?
+Pause it, switch themes, or use the arrow keys to stop on each scene for a screenshot.
 
-```bash
-./wrap.sh --demo
-```
-
-Want a model to write the copy and pick your funniest prompts? This one **sends scrubbed prompt excerpts and project names** to the model you choose:
+**Want the video?** This makes the MP4 from the results you just saw:
 
 ```bash
-./wrap.sh --llm claude    # or codex, or openai
+./wrap.sh --video
 ```
 
-Want to inspect and edit your numbers/quotes before rendering the video (recommended before posting publicly)?
+It also needs Node.js 20.11+, FFmpeg and Chrome ([details](#requirements)), and takes a minute or two.
+
+### More options
 
 ```bash
-./wrap.sh --review
-# edit output/data.json
-./wrap.sh --render-only
+./wrap.sh --demo              # play a sample without reading your files
+./wrap.sh --preview           # show your last results again, after editing output/data.json
+./wrap.sh --include-prompts   # show your own prompts and project names
+./wrap.sh --llm claude        # or codex, or openai: a model writes the copy and picks your funniest prompts
 ```
+
+`--llm` **sends scrubbed prompt excerpts and project names** to the model you choose. During January the default year is last year; use `--year` to pick another.
 
 ---
 
-## How It Works (3 Transparent Stages)
+## How It Works
 
 ```text
 Local AI logs (~/.claude, ~/.codex, ~/.pi, ~/.cursor, ~/.gemini)
@@ -51,7 +54,10 @@ output/data.json  +  output/digests.json (common secret formats, emails & IPs sc
         ▼  2. summarize.py (optional: only with --llm, otherwise nothing is sent)
 output/data.json (adds archetype, 5-stage arc & 6 wild/funny queries)
         │
-        ▼  3. render/ (deterministic HTML5 Canvas + your existing Chrome + FFmpeg)
+        ▼  3. preview.py (one self-contained page, no server)
+output/preview.html (plays in your browser)
+        │
+        ▼  4. render/ (optional: only with --video, uses your existing Chrome + FFmpeg)
 output/ai-wrapped-2026.mp4 (1920×1080, 30 fps, H.264 yuv420p, AAC audio, +faststart)
 ```
 
@@ -82,7 +88,10 @@ Off by default: the video then shows numbers only, with no prompts or project na
 
 The "100% LOCAL" badge in the video disappears when a hosted model was used.
 
-### 3. Video Renderer (`render/`)
+### 3. Browser Preview (`preview.py`)
+Writes `output/preview.html`, a single file with your numbers and the animation inside. Its content security policy makes the browser block every network request from the page. It contains the same details as the video, so check it before you share the file. The preview has no sound.
+
+### 4. Video Renderer (`render/`)
 - **No giant browser downloads:** `playwright-core` drives the Google Chrome / Chromium already installed on your machine.
 - **Deterministic frame stepping:** `scene.html` exposes `window.renderAt(timeSec)` so every frame is razor-sharp with zero animation drift.
 - **Synthesized soundtrack:** `audio.py` generates a clean ambient/percussive track synced to scene transitions, loudness-normalized via FFmpeg. Needs `numpy`; without it the video is silent.
@@ -104,6 +113,7 @@ Pick a palette with `--theme`:
 Example:
 ```bash
 ./wrap.sh --theme acid
+./wrap.sh --video --theme acid
 ./wrap.sh --llm openai --base-url http://127.0.0.1:11434/v1 --model qwen2.5:32b
 ./wrap.sh --include-prompts --no-git
 ```
@@ -112,10 +122,10 @@ Example:
 
 ## Privacy & Safety
 
-- **Local by default.** `scan.py` and `render/` make no uploads. The first render downloads `playwright-core` from npm. Prompt excerpts leave your machine only if you use `--llm` with a hosted model.
+- **Local by default.** `scan.py`, `preview.py` and `render/` make no uploads. The first `--video` run downloads `playwright-core` from npm. Prompt excerpts leave your machine only if you use `--llm` with a hosted model.
 - **Numbers only by default.** Prompts and project names appear in the video only with `--include-prompts` or `--llm`.
 - **Best-effort redaction:** `scan.py` strips common API key and token formats, private keys, passwords in URLs, emails and IP addresses before writing `output/`. It cannot recognize names, clients or other private context, and it can miss unusual secrets.
-- **Review before posting:** Run `./wrap.sh --review` and inspect `output/data.json` before rendering — old agent logs can mention private repos or personal context, and you have full editorial control over every line that appears in the video.
+- **Review before posting:** Watch the browser preview first. Old agent logs can mention private repos or personal context. Every line shown comes from `output/data.json`, which you can edit before running `./wrap.sh --preview` or `--video`.
 - **Git-safe:** `output/`, `data.json`, `digests.json`, and `*.mp4` are all in `.gitignore`.
 
 ---
@@ -123,7 +133,10 @@ Example:
 ## Requirements
 
 - **macOS or Linux**
-- **Python 3.10+** (standard library only for scanning/summarizing; `zstd` optional if you have older compressed Codex `.jsonl.zst` files)
+- **Python 3.9+** (standard library only; `zstd` optional if you have older compressed Codex `.jsonl.zst` files)
+
+Only for `--video`:
+
 - **Node.js 20.11+** + **Google Chrome / Chromium** (set `CHROME_PATH` if yours is somewhere unusual)
 - **FFmpeg** (`brew install ffmpeg` on macOS, `sudo apt install ffmpeg` on Debian/Ubuntu)
 - **numpy** *(optional, for the soundtrack)*: `python3 -m pip install numpy`, or `sudo apt install python3-numpy`
