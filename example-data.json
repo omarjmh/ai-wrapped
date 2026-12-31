@@ -1,0 +1,94 @@
+{
+  "year": 2026,
+  "handle": "Alex",
+  "archetype": "The Midnight Systems Architect",
+  "tagline": "Turned weekend curiosity into a multi-agent workflow — and still asked AI how long to roast Brussels sprouts.",
+  "headline_stats": {
+    "total_sessions": 3420,
+    "main_sessions": 2180,
+    "subagent_sessions": 1240,
+    "total_messages": 284910,
+    "unique_git_commits": 1842,
+    "active_repos": 24,
+    "tools_used": 5,
+    "active_days": 194,
+    "streak_days": 92,
+    "streak_range": "Sep 15 → Dec 15",
+    "peak_hour_et": "4 PM EST",
+    "late_night_pct": 21.4,
+    "after_midnight_pct": 8.7,
+    "busiest_day_of_week": "Wednesday",
+    "busiest_single_day": "Nov 18 (74 main)"
+  },
+  "tools": [
+    { "name": "Claude Code", "sessions": 1490, "accent": "#FF3B1D" },
+    { "name": "Codex", "sessions": 1120, "accent": "#0038FF" },
+    { "name": "Cursor", "sessions": 460, "accent": "#0088FF" },
+    { "name": "Pi", "sessions": 230, "accent": "#00B86B" },
+    { "name": "Antigravity", "sessions": 120, "accent": "#7C3AED" }
+  ],
+  "monthly": [
+    { "month": "Jan", "web": 0, "cli_main": 42, "cli_all": 42, "total": 42 },
+    { "month": "Feb", "web": 0, "cli_main": 58, "cli_all": 61, "total": 61 },
+    { "month": "Mar", "web": 0, "cli_main": 94, "cli_all": 102, "total": 102, "milestone": "First harness" },
+    { "month": "Apr", "web": 0, "cli_main": 118, "cli_all": 135, "total": 135 },
+    { "month": "May", "web": 0, "cli_main": 145, "cli_all": 180, "total": 180 },
+    { "month": "Jun", "web": 0, "cli_main": 176, "cli_all": 240, "total": 240, "milestone": "+Codex CLI" },
+    { "month": "Jul", "web": 0, "cli_main": 190, "cli_all": 275, "total": 275 },
+    { "month": "Aug", "web": 0, "cli_main": 212, "cli_all": 330, "total": 330, "milestone": "Parallel agents" },
+    { "month": "Sep", "web": 0, "cli_main": 240, "cli_all": 395, "total": 395, "milestone": "92d streak starts" },
+    { "month": "Oct", "web": 0, "cli_main": 265, "cli_all": 440, "total": 440 },
+    { "month": "Nov", "web": 0, "cli_main": 310, "cli_all": 580, "total": 580, "milestone": "Local models" },
+    { "month": "Dec", "web": 0, "cli_main": 330, "cli_all": 640, "total": 640, "milestone": "Shipped v1" }
+  ],
+  "arc_chapters": [
+    { "period": "Q1", "title": "Single-Thread", "desc": "Small CLI fixes and shell one-liners" },
+    { "period": "JUN", "title": "Two-Agent Flow", "desc": "Paired Claude Code with Codex for reviews" },
+    { "period": "AUG", "title": "Worktree Sprints", "desc": "Parallel branches with automated test gates" },
+    { "period": "NOV", "title": "Local Inference", "desc": "Shifted background loops to local models" },
+    { "period": "DEC", "title": "Solo Shipping", "desc": "640 sessions and a clean v1 launch" }
+  ],
+  "wild_and_funny_queries": [
+    {
+      "category": "WILD DEEP DIVE",
+      "tag": "Claude Code · Nov 14",
+      "quote": "Can we build a zero-dependency SQLite time-series engine in 300 lines of Python?",
+      "sub": "Worked on the first benchmark run"
+    },
+    {
+      "category": "WILD DEEP DIVE",
+      "tag": "Codex · Oct 03",
+      "quote": "Explain lock-free ring buffers like I'm debugging a race condition at 1 AM",
+      "sub": "Spoiler: I was debugging a race condition at 1 AM"
+    },
+    {
+      "category": "WILD DEEP DIVE",
+      "tag": "Pi · Dec 08",
+      "quote": "Design a self-healing dotfiles sync that refuses to overwrite uncommitted work",
+      "sub": "Still running cleanly every morning"
+    },
+    {
+      "category": "UNHINGED / FUNNY",
+      "tag": "Claude Code · Aug 22",
+      "quote": "Why does this regex work on Tuesdays and break on every string with a comma?",
+      "sub": "42 messages later: trailing whitespace"
+    },
+    {
+      "category": "UNHINGED / FUNNY",
+      "tag": "Codex · Sep 19",
+      "quote": "Roast my architecture with zero flattery. Wait, not that hard.",
+      "sub": "Asked twice in ten minutes"
+    },
+    {
+      "category": "UNHINGED / FUNNY",
+      "tag": "Cursor · Dec 12",
+      "quote": "Is 425°F too hot for Brussels sprouts while this Docker image builds?",
+      "sub": "Image failed, sprouts were crispy"
+    }
+  ],
+  "cta": {
+    "headline": "Generate yours locally in ~90 seconds",
+    "command": "git clone https://github.com/omarjmh/ai-wrapped && cd ai-wrapped && ./wrap.sh",
+    "subline": "Open source · zero cloud uploads · github.com/omarjmh/ai-wrapped"
+  }
+}

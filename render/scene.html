@@ -1,0 +1,325 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>AI Wrapped</title>
+<!--
+  One deterministic animation. render.mjs injects window.DATA (data.json) and window.THEME_NAME,
+  then calls window.renderAt(seconds) for every frame. Nothing about any one person lives in this file.
+-->
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1920px;height:1080px;overflow:hidden}
+body{position:relative;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display",Inter,"Helvetica Neue",Arial,sans-serif;color:var(--ink);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+canvas.full,.sc{position:absolute;inset:0;width:1920px;height:1080px}
+.sc{display:none}
+.abs{position:absolute}
+.h{font-weight:900;letter-spacing:-.04em;line-height:1.02;white-space:nowrap}
+.mask{overflow:hidden;padding:.04em .1em .16em 0;margin-bottom:-.12em}
+.mask>span{display:inline-block;will-change:transform}
+.mono{font-family:"SF Mono","JetBrains Mono",Menlo,"DejaVu Sans Mono",monospace;font-variant-ligatures:none}
+.pill{display:inline-block;font-weight:700;white-space:nowrap;border-radius:99px;letter-spacing:.04em}
+.num{font-weight:900;letter-spacing:-.045em;line-height:.92;white-space:nowrap;display:inline-block}
+.card{position:absolute;border-radius:28px;overflow:hidden}
+.paper{background:var(--card);color:var(--cardInk);box-shadow:inset 0 0 0 2px var(--line)}
+.lab{font-size:36px;font-weight:700;letter-spacing:-.015em;line-height:1.2}
+.nb{white-space:nowrap}
+.row{position:absolute;left:0;width:1920px}
+.row .n{position:absolute;left:100px;font-size:40px;font-weight:800;letter-spacing:-.025em;white-space:nowrap}
+.row .c{position:absolute;font-size:46px;font-weight:900;letter-spacing:-.035em}
+.mo,.mv{position:absolute;width:140px;text-align:center;white-space:nowrap}
+.mo{font-size:30px;font-weight:700;color:var(--muted)}
+.mv{font-size:32px;font-weight:800;letter-spacing:-.03em}
+.tag{position:absolute;height:50px;line-height:50px;padding:0 18px;border-radius:12px;font-size:29px;font-weight:700;letter-spacing:-.015em;white-space:nowrap;background:var(--ink);color:var(--paper);transform-origin:100% 100%}
+.st{padding:26px 28px 24px}
+.st .pill{font-size:27px;padding:8px 18px}
+.st .tt{font-size:38px;font-weight:900;letter-spacing:-.035em;line-height:1.02;margin:18px 0 12px;text-wrap:balance}
+.st .d{font-size:28px;font-weight:500;line-height:1.24;letter-spacing:-.01em;text-wrap:pretty}
+.q{display:flex;flex-direction:column;justify-content:center;padding:0 30px 0 50px}
+.q .stripe{position:absolute;left:0;top:0;bottom:0;width:16px}
+.q .tg{font-size:25px;font-weight:700;margin-bottom:10px}
+.q .tx{font-weight:850;letter-spacing:-.03em;line-height:1.1;text-wrap:balance}
+.q .sb{font-size:28px;font-weight:500;letter-spacing:-.01em;margin-top:12px;line-height:1.2}
+</style></head><body>
+<canvas id="bg" class="full" width="1920" height="1080"></canvas>
+<canvas id="dots" class="full" width="1920" height="1080"></canvas>
+<div class="sc" id="s1"></div>
+<div class="sc" id="s2"></div>
+<div class="sc" id="s2b"></div>
+<div class="sc" id="s3"></div>
+<div class="sc" id="s4"></div>
+<div class="sc" id="s5"></div>
+<div class="sc" id="s6"></div>
+<div class="sc" id="s7"></div>
+<script>
+'use strict';
+// ================= themes =================
+// paper = the main scenes; inv = the two scenes that flip (archetype, outro). hero/pop = the loud cards.
+const THEMES={
+ editorial:{paper:'#F4F1EA',ink:'#0A0A0A',muted:'#55524B',grid:'rgba(10,10,10,.06)',card:'#FFFFFF',cardInk:'#0A0A0A',cardMuted:'#55524B',line:'rgba(10,10,10,.16)',
+  a1:'#0038FF',on1:'#FFFFFF',a2:'#FF3B1D',on2:'#FFFFFF',a3:'#00B86B',a4:'#7C3AED',hero:'#0A0A0A',heroInk:'#F4F1EA',heroPop:'#CCFF00',pop:'#CCFF00',popInk:'#0A0A0A',
+  inv:'#0A0A0A',invInk:'#F4F1EA',invMuted:'#BDB9AF',invPop:'#CCFF00',invGrid:'rgba(244,241,234,.06)',box:'#0038FF',boxInk:'#FFFFFF',boxPop:'#CCFF00',ships:['#CCFF00','#2B5BFF','#FF3B1D'],flash:['#CCFF00','#0038FF']},
+ acid:{paper:'#09090B',ink:'#FFFFFF',muted:'#A9A9B2',grid:'rgba(255,255,255,.06)',card:'#17171C',cardInk:'#FFFFFF',cardMuted:'#B4B4BD',line:'rgba(255,255,255,.18)',
+  a1:'#3D6BFF',on1:'#FFFFFF',a2:'#FF2E63',on2:'#FFFFFF',a3:'#00E5A0',a4:'#A06BFF',hero:'#CCFF00',heroInk:'#09090B',heroPop:'#1F3BFF',pop:'#CCFF00',popInk:'#09090B',
+  inv:'#CCFF00',invInk:'#09090B',invMuted:'#333D0A',invPop:'#1F3BFF',invGrid:'rgba(9,9,11,.08)',box:'#09090B',boxInk:'#FFFFFF',boxPop:'#CCFF00',ships:['#09090B','#1F3BFF','#E0144A'],flash:['#FFFFFF','#FF2E63']},
+ solar:{paper:'#111110',ink:'#F5F0E6',muted:'#ABA396',grid:'rgba(245,240,230,.06)',card:'#1E1D19',cardInk:'#F5F0E6',cardMuted:'#B9B1A3',line:'rgba(245,240,230,.18)',
+  a1:'#FFD600',on1:'#111110',a2:'#FF4D00',on2:'#111110',a3:'#00E599',a4:'#FF8A00',hero:'#F5F0E6',heroInk:'#111110',heroPop:'#D93F00',pop:'#FFD600',popInk:'#111110',
+  inv:'#FF4D00',invInk:'#111110',invMuted:'#33150A',invPop:'#FFF3D6',invGrid:'rgba(17,17,16,.1)',box:'#111110',boxInk:'#F5F0E6',boxPop:'#FFD600',ships:['#FFF3D6','#111110','#FFD600'],flash:['#FFD600','#F5F0E6']},
+ synth:{paper:'#0B0720',ink:'#FFFFFF',muted:'#B3A9D6',grid:'rgba(255,255,255,.06)',card:'#1A1238',cardInk:'#FFFFFF',cardMuted:'#C2B9E2',line:'rgba(255,255,255,.18)',
+  a1:'#00D4FF',on1:'#0B0720',a2:'#FF3D9A',on2:'#0B0720',a3:'#2EF2A6',a4:'#9B6BFF',hero:'#6B2BFF',heroInk:'#FFFFFF',heroPop:'#FFE14A',pop:'#FFE14A',popInk:'#0B0720',
+  inv:'#FF3D9A',invInk:'#0B0720',invMuted:'#3A0A2C',invPop:'#FFFFFF',invGrid:'rgba(11,7,32,.1)',box:'#0B0720',boxInk:'#FFFFFF',boxPop:'#00D4FF',ships:['#FFFFFF','#0B0720','#5A17FF'],flash:['#00D4FF','#FFE14A']}
+};
+const D=window.DATA; if(!D) throw new Error('No data: open this page through render.mjs, which injects data.json');
+const C=THEMES[window.THEME_NAME||'editorial']; if(!C) throw new Error('Unknown theme '+window.THEME_NAME);
+for(const k in C) if(typeof C[k]==='string') document.documentElement.style.setProperty('--'+k,C[k]);
+
+// ================= timeline: every cut lands on a 120 BPM beat; audio.py reads the same numbers =================
+const T={hook:0,tools:4,nums:8,chart:12.5,arc:20,arch:25.5,quotes:30,cta:39,end:45};
+const L=100,R=1820,W=R-L;               // safe margins
+// ================= helpers =================
+const $=id=>document.getElementById(id), HS=D.headline_stats, TOTAL=HS.total_sessions;
+const fmt=n=>Math.round(n).toLocaleString('en-US');
+const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const keep=s=>esc(s).replace(/[^\s<>]+-[^\s<>]+/g,'<span class="nb">$&</span>');   // never break inside a hyphenated word
+const cl=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)), lerp=(a,b,p)=>a+(b-a)*p, pr=(t,s,d)=>cl((t-s)/d);
+const oE=x=>x>=1?1:1-Math.pow(2,-10*x), oC=x=>1-Math.pow(1-x,3), ioC=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+const spr=x=>x<=0?0:x>=1?1:1-Math.exp(-6.2*x)*Math.cos(7.2*x)*(1-x*x*x);
+const hash=(i,k)=>{let x=Math.imul(i+1,374761393)^Math.imul(k+7,668265263);x=Math.imul(x^x>>>13,1274126177);x^=x>>>16;return (x>>>0)/4294967296};
+const rgb=h=>[1,3,5].map(k=>parseInt(h.slice(k,k+2),16));
+const lum=h=>{const a=rgb(h).map(v=>(v/=255)<=.03928?v/12.92:((v+.055)/1.055)**2.4);return .2126*a[0]+.7152*a[1]+.0722*a[2]};
+const contrast=(a,b)=>{const x=lum(a),y=lum(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
+const cues=[], cue=(t,type,g=1)=>cues.push({t:+t.toFixed(3),type,g});
+const mk=(html,par)=>{const d=document.createElement('div');d.innerHTML=html;const e=d.firstElementChild;par.appendChild(e);return e};
+const show=(id,t,a,b)=>{const v=t>=a&&t<b;$(id).style.display=v?'block':'none';return v};
+const rise=(e,t,s,out=99,d=.6)=>{const p=oE(pr(t,s,d)),q=pr(t,out,.18);e.style.transform=`translateY(${(1-p)*118-q*q*118}%)`};
+const pop=(e,t,s,o={})=>{const {d=.7,y=70,from=.86,out=99}=o,x=pr(t,s,d),p=spr(x),q=pr(t,out,.18);e.style.opacity=cl(x*9)*(1-q);e.style.transform=`translateY(${(1-p)*y-q*q*40}px) scale(${lerp(from,1,p)})`};
+const measured=f=>{document.querySelectorAll('.sc').forEach(s=>s.style.display='block');const r=f();document.querySelectorAll('.sc').forEach(s=>s.style.display='');return r};
+const fit=(e,max)=>{const w=e.getBoundingClientRect().width;if(w>max)e.style.fontSize=parseFloat(getComputedStyle(e).fontSize)*max/w+'px'};
+const split=(total,ws)=>{ // whole numbers in proportion to ws that sum exactly to total (largest remainder, nothing non-zero vanishes)
+  const s=ws.reduce((a,b)=>a+b,0)||1,x=ws.map(w=>w*total/s),o=x.map((v,i)=>ws[i]>0?Math.max(1,Math.floor(v)):0);let r=total-o.reduce((a,b)=>a+b,0);
+  const by=x.map((v,i)=>[v-Math.floor(v),i]).filter(q=>ws[q[1]]>0).sort((a,b)=>b[0]-a[0]);
+  for(let k=0;r>0;k++,r--)o[by[k%by.length][1]]++;while(r<0){o[o.indexOf(Math.max(...o))]--;r++}return o};
+const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
+const longMonth=m=>MONTHS.find(x=>x.slice(0,3).toLowerCase()===String(m).slice(0,3).toLowerCase())||m;
+
+// ================= data =================
+const N=Math.round(Math.min(Math.max(TOTAL,800),12000));       // dots on screen; the numbers shown are always exact
+let tools=D.tools.filter(x=>x.sessions>0).slice().sort((a,b)=>b.sessions-a.sessions);
+if(tools.length>8){const rest=tools.slice(7);tools=[...tools.slice(0,7),{name:'Other',sessions:rest.reduce((a,b)=>a+b.sessions,0)}]}
+const PAL=[C.a1,C.a2,C.a3,C.ink,C.a4,'#FF7A00','#0088FF','#7A7A84'];
+tools=tools.map((x,k)=>{let a=/^#[0-9a-f]{6}$/i.test(x.accent||'')?x.accent:PAL[k];if(contrast(a,C.paper)<2)a=k&&contrast(PAL[k],C.paper)>=2?PAL[k]:C.ink;return{...x,accent:a}});
+const M=D.monthly.map(m=>{const total=m.total??(m.web||0)+(m.cli_all||0);return{...m,total,main:Math.min(total,(m.web||0)+(m.cli_main||0))}});
+const mSum=M.reduce((a,m)=>a+m.total,0), mainSum=M.reduce((a,m)=>a+m.main,0), peak=M.reduce((b,m,i)=>m.total>M[b].total?i:b,0);
+const reconciles=mSum===TOTAL;
+
+// ================= dot layouts =================
+const FONT='-apple-system,BlinkMacSystemFont,"SF Pro Display",Inter,"Helvetica Neue",Arial,sans-serif';
+const hook=(()=>{ // the total, as a halftone: the type is sized so an exact N dots fill it at a crisp pitch
+  const c=document.createElement('canvas');c.width=1920;c.height=1080;const x=c.getContext('2d',{willReadFrequently:true}),s=fmt(TOTAL),BASE=688;
+  const draw=f=>{x.clearRect(0,0,1920,1080);x.font=`900 ${f}px ${FONT}`;x.letterSpacing=-.03*f+'px';x.fillStyle='#fff';const m=x.measureText(s);x.fillText(s,L+m.actualBoundingBoxLeft,BASE);return m.actualBoundingBoxRight+m.actualBoundingBoxLeft};
+  const samp=p=>{const d=x.getImageData(0,0,1920,1080).data,r=[];for(let y=120.5;y<900;y+=p)for(let X=L-20.5;X<1880;X+=p)if(d[((y|0)*1920+(X|0))*4+3]>127)r.push([X,y]);return r};
+  let fmax=660;const w=draw(fmax);if(w>W)fmax*=W/w;
+  let best=null;for(let p=30;p>=3&&!best;p-=.5){draw(fmax);if(samp(p).length>=N){let lo=fmax*.6,hi=fmax;for(let k=0;k<14;k++){const f=(lo+hi)/2;draw(f);samp(p).length>=N?hi=f:lo=f}draw(hi);best={p,f:hi,pts:samp(p)}}}
+  const {p,f}=best,key=(a,b)=>a.toFixed(2)+','+b.toFixed(2),set=new Set(best.pts.map(q=>key(...q)));
+  const nb=q=>[[1,0],[-1,0],[0,1],[0,-1]].filter(([a,b])=>set.has(key(q[0]+a*p,q[1]+b*p))).length;   // drop the few spare dots at the edges, not mid-digit
+  const pts=best.pts.map((q,i)=>[nb(q)+hash(i,1)*.5,q]).sort((a,b)=>b[0]-a[0]).slice(0,N).map((q,i)=>[hash(i,4),q[1]]).sort((a,b)=>a[0]-b[0]).map(q=>q[1]);
+  x.font=`900 ${f}px ${FONT}`;x.letterSpacing=-.03*f+'px';const m=x.measureText(s);
+  const last=L+m.actualBoundingBoxLeft+x.measureText(s.slice(0,-1)).width-.01*f;
+  return{pts,p,last,right:Math.max(...pts.map(q=>q[0]))+p/2,cap:BASE-.71*f}})();
+
+// tool bars
+const nT=tools.length, RY=246, RP=Math.min(110,720/nT), BH=RP*.68, BX=measured(()=>{let w=0;tools.forEach(x=>{const e=mk(`<div class="row"><div class="n">${esc(x.name)}</div></div>`,$('s2'));w=Math.max(w,e.firstChild.offsetWidth);e.remove()});return Math.ceil(L+Math.min(w,420)+34)});
+const tN=split(N,tools.map(x=>x.sessions));
+let bp=16,bR;for(;;bp-=.5){bR=Math.floor(BH/bp);if(bR>=1&&Math.ceil(Math.max(...tN)/bR)*bp<=R-BX-200||bp<=1)break}
+const toolP=[],barEnd=[];{let i=0;tools.forEach((x,k)=>{const n=tN[k],r=n<bR*2?Math.max(1,Math.ceil(Math.sqrt(n))):bR,y0=RY+k*RP+(BH-r*bp)/2+bp/2;
+  for(let j=0;j<n;j++,i++)toolP[i]=[BX+Math.floor(j/r)*bp+bp/2,y0+(j%r)*bp,k];barEnd[k]=BX+Math.ceil(n/r)*bp})}
+const tCol=tools.map(x=>rgb(x.accent));
+
+// the paper's own architectural grid, drawn by the same dots
+const GR=48, perm=Array.from({length:N},(_,i)=>i).sort((a,b)=>hash(a,40)-hash(b,40));
+const gridAt=(()=>{const lines=[];for(let x=GR;x<1920;x+=GR)lines.push([x,0,0,1,1080]);for(let y=GR;y<1080;y+=GR)lines.push([0,y,1,0,1920]);const len=lines.reduce((a,l)=>a+l[4],0),out=[];
+  let li=0,acc=0;for(let i=0;i<N;i++){const s=(i+.5)*len/N;while(s>acc+lines[li][4]){acc+=lines[li][4];li++}const l=lines[li],u=s-acc;out[i]=[l[0]+l[2]*u,l[1]+l[3]*u]}return out})();
+
+// monthly chart: one dot per session, main sessions below, subagents on top
+const nM=M.length, MS=W/nM, MW=Math.min(104,MS*.74), YB=884, mcx=i=>L+MS*(i+.5);
+const mN=split(N,M.flatMap(m=>[m.main,m.total-m.main])), mTot=M.map((_,i)=>mN[2*i]+mN[2*i+1]);
+const tagW=measured(()=>M.map(m=>{if(!m.milestone)return 0;const e=mk(`<div class="tag">${esc(m.milestone)}</div>`,$('s3'));const w=e.offsetWidth;e.remove();return w}));
+let chart;for(let Hmax=572;Hmax>=120;Hmax-=12){ // shrink the bars until every milestone tag has a clear slot
+  let p=14,cols;const mx=Math.max(...mTot);for(;p>1;p-=.5){cols=Math.max(1,Math.floor(MW/p));if(Math.ceil(mx/cols)*p<=Hmax)break}
+  const top=mTot.map((n,i)=>YB-Math.ceil(n/cols)*p-(i===peak?74:44)), tags=[];let ok=top.every((y,i)=>y>606||mcx(i)-70>720);
+  M.forEach((m,i)=>{if(!m.milestone)return;const w=tagW[i],pk=i===peak,right=Math.max(L+w,Math.min(R,pk?mcx(i)+Math.max(MW,w)/2:mcx(i)+14)),left=right-w;let y=top[i]-(pk?14:22)-50;
+    for(let g=0;g<220;g++){const hitBar=top.some((ty,j)=>j!==i&&mcx(j)+MW/2>left&&mcx(j)-MW/2<right&&y+50>ty-10),hitTag=tags.some(q=>q.right>left-14&&q.left<right+14&&y+62>q.y);if(!hitBar&&!hitTag)break;y-=4}
+    if(y<100||(y<606&&left<720))ok=false;tags.push({i,m,left,right,y,w})});
+  chart={p,cols,top,tags};if(ok)break}
+const chartP=[],mStart=[];{let i=0,acc=.55;M.forEach((m,k)=>{mStart[k]=T.chart+acc;const c=Math.min(chart.cols,mTot[k]),x0=mcx(k)-c*chart.p/2+chart.p/2;for(let j=0;j<mTot[k];j++,i++)chartP[i]=[x0+(j%c)*chart.p,YB-chart.p/2-Math.floor(j/c)*chart.p,j<mN[2*k]?0:1,k,j/mTot[k]];
+  acc+=.1+.42*cl(m.total/(.06*M[peak].total||1))+(k+1===peak?.12:0)})}
+{const over=(mStart[nM-1]-T.chart-.55)/3.9;if(over>1)mStart.forEach((s,k)=>mStart[k]=T.chart+.55+(s-T.chart-.55)/over)}
+const mFill=k=>k===peak?.85:.4, TPK=mStart[peak]+mFill(peak)+.12;
+
+// escalation stream
+const nA=D.arc_chapters.length, AG=20, AW=Math.min(420,(W-(nA-1)*AG)/nA), aX=i=>L+i*(AW+AG), aTop=i=>618-226*Math.pow(nA>1?i/(nA-1):0,1.35);
+const AY=x=>{const u=(x-aX(0)-AW/2)/Math.max(1,(nA-1)*(AW+AG));return 544-226*(u>0?Math.pow(u,1.35):u*.35)};
+const reveal=t=>lerp(-60,2060,cl((t-T.arc-.05)/2.9));
+
+// archetype art: a fleet for admirals and captains, an orbit for everyone else
+const isFleet=(D.archetype_art||(/(fleet|admiral|captain|commander|armada|ship)/i.test(D.archetype)?'fleet':'orbit'))==='fleet';
+const ships=[];for(let r=0;r<5;r++)for(let k=0;k<=r;k++)ships.push({x:1504+(k-r/2)*134,y:206+r*150,s:r?1:1.5,c:rgb(C.ships[r===0?0:(r===2&&k===1)||(r===4&&(k===0||k===4))?2:(r===3&&(k===1||k===2))?0:1])});
+const shipP=(()=>{const poly=[[0,-52],[46,46],[0,22],[-46,46]],per=N/15,sp=Math.min(9,Math.sqrt(3404/(per*.68)));
+  const ins=(x,y)=>{let c=false;for(let i=0,j=3;i<4;j=i++){const[a,b]=poly[i],[d,e]=poly[j];if((b>y)!=(e>y)&&x<(d-a)*(y-b)/(e-b)+a)c=!c}return c};
+  const g=[];for(let y=-52+sp/2;y<48;y+=sp)for(let x=-Math.floor(48/sp)*sp;x<48;x+=sp)if(ins(x,y))g.push([x,y]);
+  return{sp,p:Array.from({length:N},(_,i)=>{const s=i%15,j=Math.floor(i/15);return j<g.length?{s,x:g[j][0],y:g[j][1],w:0}:{s,x:(hash(i,5)<.5?-1:1)*(5+hash(i,6)*31),y:0,w:1}})}})();
+const TF={x:150,y:662,w:1620,h:166};{let p=20;for(;p>2;p-=.25)if(Math.floor(TF.w/p)*Math.floor(TF.h/p)>=N)break;TF.p=p;TF.c=Math.floor(TF.w/p);TF.ox=TF.x+(TF.w-TF.c*p)/2+p/2}
+
+// ================= dot states: [x, y, colour A, colour B, mix, alpha, diameter] =================
+const c1=rgb(C.a1),c2=rgb(C.a2),cI=rgb(C.ink),cInv=rgb(C.invInk),cBox=rgb(C.boxPop),cBoxI=rgb(C.boxInk),hc=[L+W*.36,460];
+const ring=(d,t,s)=>t<s?0:Math.exp(-Math.pow((d-(t-s)*1500)/110,2))*Math.exp(-(t-s)*.7);
+const S={
+ hook:(i,t)=>{const[x,y]=hook.pts[i],dx=x-hc[0],dy=y-hc[1],d=Math.hypot(dx,dy)||1,w=ring(d,t,.1)+ring(d,t,2),z=x>=hook.last;
+   return[x+dx/d*w*30,y+dy/d*w*30,z?c1:cI,z?c1:c2,cl(w*1.6),1,hook.p*(1.06+.05*Math.sin(t*4-x*.006))+w*2.2]},
+ tools:i=>{const p=toolP[i];return[p[0],p[1],tCol[p[2]],tCol[p[2]],0,1,bp*1.06]},
+ grid:(i,t)=>{const g=gridAt[perm[i]],w=Math.exp(-Math.pow(((g[0]+g[1]*.6)-((t*760)%3600)+300)/120,2)),k=t>=T.cta?cInv:cI;return[g[0],g[1],k,k,0,.2+w*.35,2.4+w*1.4]},
+ chart:i=>{const p=chartP[i],c=p[2]?c2:c1;return[p[0],p[1],c,c,0,1,chart.p*1.06]},
+ arc:(i,t)=>{const u=Math.pow((hash(i,13)+t*.05)%1,.62),x=u*2010-40,g=(hash(i,14)+hash(i,15)+hash(i,16)-1.5)*1.3,vis=cl((reveal(t)-x)/50);
+   return[x,AY(x)+g*lerp(5,58,u*u),c1,c2,cl(u*1.7-.55+(hash(i,18)-.5)*.35),vis,lerp(3.2,5,u)]},
+ fleet:(i,t)=>{const q=shipP.p[i],s=ships[q.s],tt=t-T.arch,b=Math.sin(tt*2+q.s*.9)*6;
+   if(q.w){const u=(hash(i,17)+tt*.9)%1;return[s.x+q.x*s.s*(1-u*.45),s.y+b+36*s.s+u*78,s.c,s.c,0,.85*(1-u),2.6*s.s]}
+   return[s.x+q.x*s.s,s.y+q.y*s.s+b,s.c,s.c,0,1,shipP.sp*1.04*s.s]},
+ orbit:(i,t)=>{const u=i/N,k=u<.3?0:1+Math.floor((u-.3)/.7*5),a=hash(i,21)*6.283;if(!k){const r=Math.sqrt(hash(i,22))*96;const c=rgb(C.ships[0]);return[1500+Math.cos(a)*r,500+Math.sin(a)*r,c,c,0,1,4]}
+   const r=96+k*42+(hash(i,23)-.5)*12,aa=a+(t-T.arch)*(1.1/k)*(k%2?1:-1),c=rgb(C.ships[k%3]),f=.35+.65*Math.pow((a/6.283),1.5);return[1500+Math.cos(aa)*r,500+Math.sin(aa)*r,c,c,0,f,3.6]},
+ term:(i,t)=>{const c=i%TF.c,r=Math.floor(i/TF.c),x=TF.ox+c*TF.p,y=TF.y+(r+.5)*TF.p,z=.5+.5*Math.sin(x*.0125-t*3.1+Math.sin(y*.022+t*1.3)*1.7);return[x,y,cBox,cBoxI,cl(z*2-1.35),1,TF.p*(.22+.76*z)]}
+};
+const ART=isFleet?'fleet':'orbit';
+// [state, start, duration, per-dot landing time?]
+const chartGo=i=>{const p=chartP[i];return mStart[p[3]]+p[4]*mFill(p[3])-.4};
+const SEQ=[['hook',0,0],['tools',T.tools-.25,1.1],['grid',T.nums-.2,.9],['chart',T.chart,T.arc-T.chart-.3,chartGo],['arc',T.arc-.25,.9],[ART,T.arch,1],['grid',T.quotes,.8],['term',T.cta+1.35,1.3]];
+const dctx=$('dots').getContext('2d'), TAU=Math.PI*2;
+function drawDots(t){
+  dctx.clearRect(0,0,1920,1080);let k=0;while(k+1<SEQ.length&&t>=SEQ[k+1][1])k++;
+  const[nm,s,d,go]=SEQ[k],B=S[nm],A=k?S[SEQ[k-1][0]]:null,moving=A&&t<s+d;
+  for(let i=0;i<N;i++){
+    let b=B(i,t),x=b[0],y=b[1],m=b[4],al=b[5],sz=b[6],r=lerp(b[2][0],b[3][0],m),g=lerp(b[2][1],b[3][1],m),l=lerp(b[2][2],b[3][2],m);
+    if(moving){const p=ioC(go?pr(t,go(i),.5):cl(((t-s)/d-hash(i,30)*.35)/.65));
+      if(p<1){const a=A(i,t),q=a[4],arc=Math.sin(Math.PI*p),th=hash(i,31)*TAU,am=go?14:24+hash(i,32)*110;
+        x=lerp(a[0],x,p)+Math.cos(th+p*2.5)*arc*am;y=lerp(a[1],y,p)+Math.sin(th+p*2.5)*arc*am;const cp=go?cl(p*4):p;
+        r=lerp(lerp(a[2][0],a[3][0],q),r,cp);g=lerp(lerp(a[2][1],a[3][1],q),g,cp);l=lerp(lerp(a[2][2],a[3][2],q),l,cp);al=lerp(a[5],al,cp);sz=lerp(a[6],sz,p)}}
+    if(al<.01)continue;
+    dctx.fillStyle=`rgba(${r|0},${g|0},${l|0},${al.toFixed(3)})`;dctx.beginPath();dctx.arc(x,y,Math.max(.3,sz/2),0,TAU);dctx.fill();
+  }
+}
+// ================= background =================
+const bx=$('bg').getContext('2d');
+function drawBg(t){
+  const inv=(t>=T.arch&&t<T.quotes)||t>=T.cta;let c=inv?C.inv:C.paper;
+  if(t>=T.arch&&t<T.arch+.066)c=C.flash[0];if(t>=T.cta&&t<T.cta+.066)c=C.flash[1];
+  bx.fillStyle=c;bx.fillRect(0,0,1920,1080);bx.fillStyle=inv?C.invGrid:C.grid;
+  for(let x=GR;x<1920;x+=GR)bx.fillRect(x,0,1,1080);for(let y=GR;y<1080;y+=GR)bx.fillRect(0,y,1920,1);
+  if(t>=T.chart&&t<T.arc){ // peak-month burst
+    const x=mcx(peak),y=chart.top[peak]+(peak===nM-1?90:80),q=1-pr(t,T.arc-.25,.25),a=oC(pr(t,TPK-.3,.5))*q*(1+.12*Math.sin((t-TPK)*6));
+    if(a>0){const g=bx.createRadialGradient(x,y,20,x,y,430),v=rgb(C.a2);g.addColorStop(0,`rgba(${v},${.42*a})`);g.addColorStop(.45,`rgba(${v},${.14*a})`);g.addColorStop(1,`rgba(${v},0)`);bx.fillStyle=g;bx.fillRect(x-440,y-440,880,880)}
+    for(const[o,rr]of[[0,300],[.14,460]]){const p=pr(t,TPK+o,.9);if(p>0&&p<1){bx.strokeStyle=C.a2;bx.globalAlpha=1-p;bx.lineWidth=lerp(14,2,p);bx.beginPath();bx.arc(x,y,20+oC(p)*rr,0,TAU);bx.stroke();bx.globalAlpha=1}}
+    const h=oE(pr(t,T.chart+.05,.7));bx.globalAlpha=q;bx.fillStyle=C.ink;bx.fillRect(L,YB+2,W*h,4);
+    for(const g of chart.tags){const p=oE(pr(t,g.t,.4));if(p>0&&g.i!==peak){const y1=g.y+48,y2=chart.top[g.i]-2;if(y2>y1)bx.fillRect(mcx(g.i)-1.5,lerp(y2,y1,p),3,(y2-y1)*p)}}bx.globalAlpha=1}
+}
+// ================= DOM =================
+const tone=(bg,ink)=>`background:${bg};color:${ink}`;
+// 1 hook
+const everyDot=N===TOTAL?'Every dot is one of them.':TOTAL>N?`One dot is about ${(TOTAL/N).toFixed(1)} sessions.`:'';
+$('s1').innerHTML=`<div class="abs pill mono" id="hk0" style="left:${L}px;top:96px;font-size:34px;padding:14px 30px;${tone(C.a2,C.on2)}">${esc(D.year)} AI WRAPPED · 100% LOCAL</div>
+ <div class="abs h" id="hk1" style="left:${L-6}px;top:806px;font-size:150px">AI sessions</div><div class="abs" id="hk2" style="right:${1920-Math.max(1500,hook.right)}px;top:892px;font-size:46px;font-weight:700;letter-spacing:-.025em">${everyDot}</div>`;
+// 2a tools
+$('s2').innerHTML=`<div class="abs h mask" style="left:${L-4}px;top:92px;font-size:92px"><span id="t2">Sorted by the tool that ran them</span></div>`;
+const rows=tools.map((x,k)=>mk(`<div class="row" style="top:${RY+k*RP}px;height:${BH}px;line-height:${BH}px"><div class="n">${esc(x.name)}</div><div class="c" style="left:${barEnd[k]+20}px">0</div></div>`,$('s2')));
+let splitCard=null;if(HS.main_sessions>0&&HS.subagent_sessions>0&&HS.main_sessions+HS.subagent_sessions===TOTAL){
+  const k0=barEnd.reduce((a,e,k)=>e+180>920?k+1:a,0),y=RY+k0*RP+26,h=966-y;
+  if(h>=380)splitCard=mk(`<div class="card" style="left:960px;top:${y}px;width:${R-960}px;height:${h}px;padding:48px;${tone(C.hero,C.heroInk)}"><div style="display:flex;justify-content:space-between"><div><div class="num" style="font-size:118px;margin-left:-5px"></div><div class="lab" style="margin-top:16px">main sessions</div></div><div><div class="num" style="font-size:118px;margin-left:-5px;color:${C.heroPop}"></div><div class="lab" style="margin-top:16px;color:${C.heroPop}">subagent sessions</div></div></div><div style="position:absolute;left:48px;right:48px;bottom:48px;height:${Math.min(160,h-300)}px;display:flex;gap:8px"><i style="background:${C.heroInk};border-radius:12px;flex:${HS.main_sessions}"></i><i style="background:${C.heroPop};border-radius:12px;flex:${HS.subagent_sessions}"></i></div></div>`,$('s2'))}
+if(splitCard)measured(()=>{const e=[...splitCard.querySelectorAll('.num')];e[0].textContent=fmt(HS.main_sessions);e[1].textContent=fmt(HS.subagent_sessions);e.forEach(n=>fit(n,350))});
+// 2b numbers
+const NC=[],nc=(x,y,w,h,css,html,s,nums)=>{const e=mk(`<div class="card" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;${css}">${html}</div>`,$('s2b')),el=[...e.querySelectorAll('.num')];
+  measured(()=>el.forEach((n,i)=>{n.innerHTML=nums[i][1](nums[i][0]);fit(n,w-(+n.dataset.pad||96))}));NC.push({e,s,nums,el});return e};
+const n0=T.nums+.06, num=(px,x='',pad=96)=>`<div class="num" data-pad="${pad}" style="font-size:${px}px;margin-left:-.04em;${x}"></div>`;
+const commaPop=v=>fmt(v).replace(/,/g,`<span style="color:${C.heroPop}">,</span>`);
+const sub=[HS.active_repos&&`${fmt(HS.active_repos)} active repos`,HS.active_days&&`${fmt(HS.active_days)} active days`].filter(Boolean).join(' · ');
+nc(L,96,1080,440,tone(C.hero,C.heroInk),`<div style="padding:40px 48px"><div class="lab" style="color:${C.heroPop};font-size:42px">messages exchanged</div>${num(242,'margin-top:16px',130)}<div class="lab abs" style="left:48px;bottom:36px">${sub}</div></div>`,n0,[[HS.total_messages,commaPop]]);
+nc(1204,96,616,440,tone(C.a1,C.on1),`<div style="padding:46px 48px"><div class="lab" style="font-size:42px">unique git commits</div>${num(214,'margin-top:62px')}</div>`,n0+.5,[[HS.unique_git_commits,fmt]]);
+const pk=String(HS.peak_hour_et||HS.peak_hour||'').match(/^(\d+)\s*([AP]M)?\s*(\w+)?/i)||[];
+const cal=nc(L,560,1080,408,`background:${C.card};color:${C.cardInk};box-shadow:inset 0 0 0 2px ${C.line}`,`<div style="padding:34px 48px"><div style="display:flex;align-items:flex-end;gap:20px">${num(128,`color:${C.a3}`,560)}<div class="lab" style="font-size:42px;padding-bottom:4px">day streak</div><div class="lab" style="margin-left:auto;padding-bottom:5px;color:${C.cardMuted}">${esc(HS.streak_range)}</div></div><canvas width="984" height="224" style="position:absolute;left:48px;top:172px"></canvas></div>`,n0+1,[[HS.streak_days,fmt]]);
+const cc=cal.querySelector('canvas').getContext('2d');
+nc(1204,560,616,408,tone(C.a2,C.on2),`<div style="padding:38px 48px"><div style="display:flex;flex-direction:column">${num(158)}<div class="lab" style="margin-top:12px">of sessions run late at night</div></div><div style="height:3px;background:currentColor;margin:24px 0 24px"></div><div style="display:flex;align-items:center;gap:22px">${num(92,'',300)}<div class="lab">peak hour${pk[3]?` (${esc(pk[3])})`:''}</div></div></div>`,n0+1.5,[[HS.late_night_pct,v=>v.toFixed(1)+'%'],[+pk[1]||0,v=>Math.max(1,Math.round(v))+(pk[2]?' '+pk[2].toUpperCase():'')]]);
+// 3 chart
+const flat=M.findIndex(m=>m.total>.05*M[peak].total), ctitle=flat>=2?`Flat until ${longMonth(M[flat-1].month)}. Then vertical.`:`${longMonth(M[peak].month)} was the peak.`;
+$('s3').innerHTML=`<div class="abs h mask" style="left:${L-4}px;top:92px;font-size:92px"><span id="t3">${esc(ctitle)}</span></div>
+<div class="abs" id="ro" style="left:${L}px;top:216px;white-space:nowrap"><div style="font-size:38px;font-weight:600;letter-spacing:-.02em">Total sessions per month${reconciles?`, adding up to ${fmt(TOTAL)}`:''}</div>
+<div class="num" id="roV" style="font-size:196px;margin:34px 0 22px -8px;transform-origin:0 60%"></div>
+<div style="font-size:35px;font-weight:700;letter-spacing:-.02em;line-height:1.4"><div><i class="sw" style="background:${C.a1}"></i><b id="roA"></b> main sessions (web + CLI)</div><div><i class="sw" style="background:${C.a2}"></i><b id="roB"></b> subagent sessions</div></div></div>
+<style>.sw{display:inline-block;width:30px;height:30px;border-radius:8px;margin-right:14px;vertical-align:-3px}#ro b{font-weight:900}</style>`;
+const mos=M.map((m,i)=>mk(`<div class="mo" style="left:${mcx(i)-70}px;top:${YB+16}px">${esc(m.month)}</div>`,$('s3')));
+const mvs=M.map((m,i)=>mk(`<div class="mv" style="left:${mcx(i)-70}px;top:${chart.top[i]+(i===peak?4:2)}px;${i===peak?`color:${C.a2};font-size:50px;font-weight:900;line-height:66px`:'line-height:38px'}">${fmt(m.total)}</div>`,$('s3')));
+chart.tags.forEach(g=>{g.t=g.i===peak?TPK+.1:mStart[g.i]+mFill(g.i)*.8;g.e=mk(`<div class="tag" style="left:${g.left}px;top:${g.y}px;${g.i===peak?tone(C.a2,C.on2):''}">${esc(g.m.milestone)}</div>`,$('s3'))});
+// 4 arc
+$('s4').innerHTML=`<div class="abs h mask" style="left:${L-5}px;top:92px;font-size:132px"><span id="t4">How it escalated</span></div>`;
+const AC=[C.a1,C.a3,C.a4,C.ink,C.a2], onC=c=>contrast(c,'#FFFFFF')>=3.3?'#FFFFFF':'#0A0A0A';
+const sts=D.arc_chapters.map((c,i)=>{const last=i===nA-1,a=last?C.a2:AC[i%4],s=T.arc+.3+i*.5,x=aX(i),y=aTop(i),bg=last?C.a2:C.card,ink=last?'#0A0A0A':C.cardInk;
+  const parts=c.desc.split(' · '),desc=parts.length>2?parts.map(x=>`<div>${keep(x)}</div>`).join(''):keep(c.desc);
+  return{s,nd:mk(`<div class="abs" style="left:${x+AW/2-19}px;top:${AY(x+AW/2)-19}px;width:38px;height:38px;border-radius:50%;background:${C.paper};border:10px solid ${a}"></div>`,$('s4')),
+   e:mk(`<div class="card st" style="left:${x}px;top:${y}px;width:${AW}px;height:354px;background:${bg};color:${ink};box-shadow:inset 0 0 0 3px ${last?C.a2:C.cardInk}"><div class="pill mono" style="${last?tone('#0A0A0A','#FFFFFF'):tone(a,a===C.ink?C.paper:onC(a))}">${esc(c.period)}</div><div class="tt">${keep(c.title)}</div><div class="d">${desc}</div></div>`,$('s4'))}});
+measured(()=>sts.forEach(({e})=>{const a=e.querySelector('.tt'),b=e.querySelector('.d');for(let f=38;f>24&&(b.offsetTop+b.offsetHeight>332||a.scrollWidth>a.clientWidth+1);f--){a.style.fontSize=f+'px';b.style.fontSize=Math.min(28,f-8)+'px'}}));
+// 5 archetype: break the title into the lines that let it be set largest, never ending a line on "of", "a", "the"
+const aLines=(()=>{const w=D.archetype.split(' '),x=document.createElement('canvas').getContext('2d');x.font=`900 100px ${FONT}`;x.letterSpacing='-4px';let best=null;
+  for(let b=0;b<1<<Math.min(12,w.length-1);b++){const ln=[[w[0]]];for(let i=1;i<w.length;i++)(b>>(i-1)&1)?ln.push([w[i]]):ln[ln.length-1].push(w[i]);if(ln.length>4)continue;
+    const bad=ln.slice(0,-1).filter(l=>/^(of|a|an|the|and|in|to|&)$/i.test(l[l.length-1])).length,t=ln.map(l=>l.join(' ')),size=Math.min(190,1050/Math.max(...t.map(s=>x.measureText(s).width))*100,640/ln.length/1.0),sc=size*(1-.2*bad);if(!best||sc>best.sc)best={sc,size,t}}return best})();
+$('s5').style.color=C.invInk;const aH=aLines.t.length*aLines.size, aY=Math.max(100,(1080-(76+aH+150))/2-10);
+$('s5').innerHTML=`<div class="abs mask" style="left:${L}px;top:${aY}px;font-size:46px;font-weight:800;letter-spacing:-.02em;color:${C.invPop}"><span class="al">My ${esc(D.year)} archetype</span></div>`+
+ aLines.t.map((l,i)=>`<div class="abs h mask" style="left:${L-6}px;top:${aY+72+i*aLines.size}px;font-size:${aLines.size}px"><span class="al">${esc(l)}</span></div>`).join('')+
+ `<div class="abs" id="a4" style="left:${L}px;top:${aY+72+aH+34}px;width:1010px;font-size:36px;font-weight:500;line-height:1.32;letter-spacing:-.01em;color:${C.invMuted};text-wrap:pretty">${esc(D.tagline)}</div>`;
+const als=[...document.querySelectorAll('.al')];
+// 6 queries: two columns by category, three cards each
+const cats=[];(D.wild_and_funny_queries||[]).forEach(q=>{let c=cats.find(c=>c.n===q.category);if(!c){if(cats.length>1)return;cats.push(c={n:q.category,q:[]})}if(c.q.length<3)c.q.push(q)});
+const plural=(s,n)=>n>1&&/[A-RT-XZ]$/.test(s)?s+'S':s, quoted=s=>/^["“]/.test(s)?s:`“${s}”`;
+const QW=(W-24)/2,qE=[],qH=[];
+cats.forEach((c,k)=>{const x=cats.length>1?L+k*(QW+24):L,w=cats.length>1?QW:W,a=k?C.a2:C.a1,on=k?C.on2:C.on1,h=(972-180-(c.q.length-1)*18)/c.q.length;
+  qH.push(mk(`<div class="abs pill mono" style="left:${x}px;top:88px;font-size:40px;padding:12px 34px;${tone(a,on)}">${esc(plural(c.n,c.q.length))}</div>`,$('s6')));
+  c.q.forEach((q,j)=>{const loud=k===1&&j===1?[C.hero,C.heroInk,C.heroPop]:k===1&&j===2?[C.pop,C.popInk,C.popInk]:null;
+    const e=mk(`<div class="card q" style="left:${x}px;top:${180+j*(h+18)}px;width:${w}px;height:${h}px;${loud?tone(loud[0],loud[1]):`background:${C.card};color:${C.cardInk};box-shadow:inset 0 0 0 2px ${C.line}`}"><div class="stripe" style="background:${loud?loud[2]:a}"></div><div class="tg mono" style="color:${loud?loud[2]:contrast(a,C.card)>=4?a:C.cardInk}">${esc(q.tag)}</div><div class="tx">${keep(quoted(q.quote))}</div>${q.sub?`<div class="sb" style="${loud?'':`color:${C.cardMuted}`}">${keep(q.sub)}</div>`:''}</div>`,$('s6'));
+    measured(()=>{const tx=e.querySelector('.tx'),sb=e.querySelector('.sb');for(let f=28;sb&&f>25&&sb.offsetHeight>f*1.6;f--)sb.style.fontSize=f-1+'px';let f=54;for(;f>28;f--){tx.style.fontSize=f+'px';const ks=[...e.children].slice(1);if(ks[ks.length-1].offsetTop+ks[ks.length-1].offsetHeight-ks[0].offsetTop<=h-38)break}});
+    qE.push({s:0,e})})});
+qE.forEach((q,i)=>q.s=T.quotes+.4+i*Math.min(.95,5.2/qE.length));
+// 7 outro
+const cta=D.cta,[ch1,ch2]=cta.headline.split(/\s+—\s+/);
+const cmd=(()=>{const p=cta.command.split(' && ');let best=[cta.command],bm=cta.command.length;if(bm>44)for(let i=1;i<p.length;i++){const a=p.slice(0,i).join(' && ')+' &&',b=p.slice(i).join(' && '),m=Math.max(a.length,b.length);if(m<bm){bm=m;best=[a,b]}}return{l:best,size:Math.min(74,1620/(bm+2.8)/.602)}})();
+const CMD=cmd.l.join('\n'),cT=T.cta+.55,cD=.95;
+$('s7').style.color=C.invInk;
+$('s7').innerHTML=`<div class="abs h" style="left:${L-5}px;top:88px;font-size:126px"><div class="mask"><span id="c1">${esc(ch1)}</span></div>${ch2?`<div class="mask" style="color:${C.invPop}"><span id="c2">${esc(ch2)}</span></div>`:''}</div>
+<div class="card" id="term" style="left:${L}px;top:388px;width:${W}px;height:472px;${tone(C.box,C.boxInk)}"><div class="mono" id="cmd" style="padding:${cmd.l.length>1?48:84}px 50px;font-size:${cmd.size}px;line-height:1.5;font-weight:700;letter-spacing:0;white-space:pre"></div></div>
+<div class="abs" id="c3" style="left:${L}px;top:898px;font-size:44px;font-weight:700;letter-spacing:-.025em;white-space:nowrap">${esc(cta.subline)}</div>`;
+measured(()=>{fit($('c1'),W);if($('c2'))$('c2').style.fontSize=getComputedStyle($('c1')).fontSize;['t2','t3','t4','c3'].forEach(i=>fit($(i),W))});
+
+// ================= audio cues =================
+cue(0,'impact',.8);cue(2,'thump',.6);['tools','nums','chart','arc','quotes'].forEach(k=>cue(T[k],'whoosh',.8));
+tools.forEach((_,k)=>cue(T.tools+.3+k*.0625,'tick',.8));if(splitCard)cue(T.tools+1.5,'pop');NC.forEach(n=>cue(n.s,'slap'));
+M.forEach((m,k)=>k!==peak&&cue(mStart[k]+.1,m.total>.05*M[peak].total?'pop':'tick',.8));cue(TPK-1.6,'riser');cue(TPK,'impact',1);sts.forEach(s=>cue(s.s,'slap',.9));
+cue(T.arch,'drop',1);als.slice(1).forEach((_,i)=>cue(T.arch+.25+i*.125,'tick'));qE.forEach(q=>cue(q.s,'slap',.8));cue(T.cta,'impact',.9);cue(T.cta,'swell');
+[...CMD].forEach((c,i)=>c.trim()&&cue(cT+i/CMD.length*cD,'key',.7));cue(cT+cD+.12,'enter');cue(T.cta+2.5,'chime');
+window.CUES={duration:T.end,bpm:120,T,cues:cues.sort((a,b)=>a.t-b.t)};
+window.STILLS=[['1-hook',0],['2a-tools',7.2],['2b-big-numbers',11.7],['3-monthly-chart',19.3],['4-arc',25],['5-archetype',29],['6-queries',37.8],['7-outro-cta',44]];
+
+// ================= frame =================
+window.renderAt=t=>{
+  drawBg(t);drawDots(t);$('dots').style.zIndex=t>=T.cta?5:'';
+  if(show('s1',t,0,T.tools)){const q=pr(t,T.tools-.25,.2),k=1+.05*Math.exp(-pr(t,2,.6)*5)*(t>=2);['hk0','hk1','hk2'].forEach(i=>$(i).style.opacity=1-q);$('hk0').style.transform=`scale(${k})`;$('hk0').style.transformOrigin='0 50%'}
+  if(show('s2',t,T.tools,T.nums)){rise($('t2'),t,T.tools-.05,T.nums-.2);const q=1-pr(t,T.nums-.2,.18);
+    rows.forEach((e,k)=>{const s=T.tools+.2+k*.0625;e.style.opacity=pr(t,s,.2)*q;e.style.transform=`translateX(${(1-oE(pr(t,s,.6)))*-50}px)`;e.children[1].textContent=fmt(tools[k].sessions*oE(pr(t,s+.1,1)))});
+    if(splitCard){const s=T.tools+1.5;pop(splitCard,t,s,{out:T.nums-.2});const n=splitCard.querySelectorAll('.num'),p=oE(pr(t,s+.05,.9));n[0].textContent=fmt(HS.main_sessions*p);n[1].textContent=fmt(HS.subagent_sessions*p)}}
+  if(show('s2b',t,T.nums,T.chart)){for(const n of NC){pop(n.e,t,n.s,{out:T.chart-.2});n.el.forEach((e,i)=>e.innerHTML=n.nums[i][1](n.nums[i][0]*oE(pr(t,n.s+.05,1))))}
+    const days=Math.min(371,HS.streak_days),cw=Math.min(37.9,984/Math.ceil(days/7)),rh=Math.min(29,cw),z=rh-5;cc.clearRect(0,0,984,224);for(let d=0;d<days;d++){const s=NC[2].s+.15+d*1/days,p=spr(pr(t,s,.35)),x=Math.floor(d/7)*cw,y=(d%7)*rh,w=cw-5;
+      cc.fillStyle=C.line;cc.globalAlpha=.6;cc.beginPath();cc.roundRect(x,y,w,z,5);cc.fill();cc.globalAlpha=1;if(p>0){const k=Math.min(1,p);cc.fillStyle=pr(t,s+.05,.25)<1?C.cardInk:C.a3;cc.beginPath();cc.roundRect(x+w*(1-k)/2,y+z*(1-k)/2,w*k,z*k,5);cc.fill()}}}
+  if(show('s3',t,T.chart,T.arc)){rise($('t3'),t,T.chart-.05,T.arc-.2);const q=1-pr(t,T.arc-.2,.18);let a=0,b=0;M.forEach((m,k)=>{const p=oC(pr(t,mStart[k],mFill(k)+.1));a+=m.main*p;b+=(m.total-m.main)*p;
+      const v=oE(pr(t,mStart[k]+mFill(k)*.7,.35));mvs[k].style.opacity=cl(v*3)*q;mvs[k].style.transform=`translateY(${(1-v)*24}px) scale(${k===peak?1+.18*Math.sin(Math.PI*pr(t,TPK,.35)):1})`;
+      const o=oE(pr(t,T.chart+.1+k*.03,.4));mos[k].style.opacity=o*q;mos[k].style.color=t>=mStart[k]?C.ink:'';});
+    $('ro').style.opacity=pr(t,T.chart+.12,.25)*q;const A=Math.round(a),B=Math.round(b);$('roA').textContent=fmt(A);$('roB').textContent=fmt(B);$('roV').textContent=fmt(A+B);$('roV').style.transform=`scale(${1+.08*Math.sin(Math.PI*pr(t,TPK,.35))})`;
+    chart.tags.forEach(g=>{const x=pr(t,g.t+.06,.5);g.e.style.opacity=cl(x*8)*q;g.e.style.transform=`scale(${lerp(.5,1,spr(x))})`})}
+  if(show('s4',t,T.arc,T.arch)){rise($('t4'),t,T.arc-.05);sts.forEach(s=>{pop(s.e,t,s.s);s.nd.style.transform=`scale(${spr(pr(t,s.s-.05,.5))})`})}
+  if(show('s5',t,T.arch,T.quotes)){als.forEach((e,i)=>rise(e,t,T.arch+.1+i*.1,99,.55));const p=oE(pr(t,T.arch+1,.6));$('a4').style.opacity=p;$('a4').style.transform=`translateY(${(1-p)*30}px)`}
+  if(show('s6',t,T.quotes,T.cta)){qH.forEach((e,i)=>pop(e,t,T.quotes+.05+i*.12,{y:-50}));qE.forEach(q=>pop(q.e,t,q.s,{y:80,from:.8}))}
+  if(show('s7',t,T.cta,99)){rise($('c1'),t,T.cta+.04);if($('c2'))rise($('c2'),t,T.cta+.16);pop($('term'),t,T.cta+.22);
+    const n=Math.floor(cl((t-cT)/cD)*CMD.length),on=t<cT+cD+.3||Math.floor((t-cT)*2)%2===0;
+    $('cmd').innerHTML=`<span style="color:${C.boxPop}">$ </span>${esc(CMD.slice(0,n)).replace('\n','\n  ')}<span style="display:inline-block;width:.6em;height:1.12em;vertical-align:-.2em;margin-left:.08em;background:${on?C.boxPop:'transparent'}"></span>`;
+    const p=oE(pr(t,T.cta+1.9,.6));$('c3').style.opacity=p;$('c3').style.transform=`translateY(${(1-p)*26}px)`}
+};
+renderAt(0);
+</script></body></html>

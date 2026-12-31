@@ -1,0 +1,10 @@
+{
+  "name": "ai-wrapped-render",
+  "version": "1.0.0",
+  "description": "Deterministic 1080p HTML5 Canvas + Chrome + FFmpeg renderer for ai-wrapped",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "playwright-core": "^1.66.1"
+  }
+}

@@ -1,0 +1,17 @@
+# Personal outputs & generated media (never commit your own history!)
+output/
+frames/
+qa-frames/
+*.mp4
+*.wav
+*.mov
+data.json
+digests.json
+cues.json
+
+# Dependencies & caches
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
