@@ -112,7 +112,7 @@ Pick a palette with `--theme`:
 
 Example:
 ```bash
-./wrap.sh --theme acid
+./wrap.sh --preview --theme acid   # your last results in another theme
 ./wrap.sh --video --theme acid
 ./wrap.sh --llm openai --base-url http://127.0.0.1:11434/v1 --model qwen2.5:32b
 ./wrap.sh --include-prompts --no-git

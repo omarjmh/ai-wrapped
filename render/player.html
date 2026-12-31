@@ -43,7 +43,7 @@ function show(){
 function open_(theme){
   // The scene reads its data and theme once, at load, so a new theme means a new frame
   const id=++load,f=document.createElement('iframe'),js=JSON.stringify([DATA,theme]).replace(/</g,'\\u003c');
-  win=null;f.title='AI Wrapped animation';$('err').style.display='none';
+  win=null;f.title='AI Wrapped animation';f.tabIndex=-1;$('err').style.display='none';
   f.srcdoc=SCENE.replace('<head>',()=>`<head><script>[window.DATA,window.THEME_NAME]=${js};window.onerror=m=>{window.SCENE_ERROR=m}<\/script>`);
   f.onload=()=>{
     if(id!==load)return;
@@ -67,7 +67,7 @@ $('cmd').onclick=async()=>{const c=`${COMMAND} --theme ${$('theme').value}`;
   try{await navigator.clipboard.writeText(c);$('cmd').textContent='Copied';setTimeout(()=>$('cmd').textContent='Copy video command',1500)}catch{prompt('Run this in the ai-wrapped folder:',c)}};
 addEventListener('keydown',e=>{
   if(e.metaKey||e.ctrlKey||e.altKey||/^(SELECT|BUTTON)$/.test(e.target.tagName)&&(e.key===' '||e.target.tagName==='SELECT'))return;
-  const f={' ':toggle,ArrowRight:()=>jump(1),ArrowLeft:()=>jump(-1),r:replay,f:full}[e.key];if(f){e.preventDefault();f()}});
-addEventListener('resize',fit);document.addEventListener('fullscreenchange',fit);
+  const f={' ':toggle,ArrowRight:()=>jump(1),ArrowLeft:()=>jump(-1),r:replay,f:full}[e.key.length>1?e.key:e.key.toLowerCase()];if(f){e.preventDefault();f()}});
+addEventListener('resize',fit);document.addEventListener('fullscreenchange',()=>{fit();requestAnimationFrame(fit)});
 open_(THEME);requestAnimationFrame(tick);
 </script></body></html>

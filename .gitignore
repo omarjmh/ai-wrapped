@@ -8,6 +8,7 @@ qa-frames/
 *.mov
 data.json
 digests.json
+preview.html
 cues.json
 
 # Dependencies & caches

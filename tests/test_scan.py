@@ -373,12 +373,35 @@ class TestWrapper(unittest.TestCase):
             self.assertIn("Node.js 20.11+", r.stderr)
             self.assertIn("FFmpeg", r.stderr)
 
+    def test_printed_commands_keep_theme_and_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp).resolve() / "my out"
+            quoted = str(out).replace(" ", "\\ ")
+            r = self.wrap(out, "--demo", "--theme", "acid")
+            self.assertIn(f"Want the video? ./wrap.sh --video --out-dir {quoted} --demo --theme acid\n", r.stdout)
+            page = (out / "demo" / "preview.html").read_text()
+            self.assertIn(f'"command": {json.dumps(f"./wrap.sh --video --out-dir {quoted} --demo")}', page)  # the page adds --theme
+            self.assertNotIn("--theme", self.wrap(out, "--demo").stdout)
+
+    def test_relative_folder_with_cdpath(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "elsewhere" / "out").mkdir(parents=True)
+            r = subprocess.run(["bash", str(ROOT / "wrap.sh"), "--demo", "--no-open", "--out-dir", "out"], cwd=tmp, capture_output=True,
+                               text=True, env={**os.environ, "CDPATH": str(Path(tmp) / "elsewhere")})
+            self.assertEqual((r.returncode, r.stderr), (0, ""))
+            self.assertTrue((Path(tmp) / "out" / "demo" / "preview.html").exists())
+
     def test_edits_survive_preview_and_scans_replace_them(self):
         with tempfile.TemporaryDirectory() as tmp:
             home, out = Path(tmp) / "home", Path(tmp) / "out"
             proj = home / ".claude" / "projects" / "-Users-alice-coding-app"
             proj.mkdir(parents=True)
             (proj / "s.jsonl").write_text(json.dumps({"type": "user", "timestamp": "2026-12-20T18:00:00Z", "message": {"content": "Hello there"}}) + "\n")
+            out.mkdir()
+            (out / "preview.html").write_text("mine")
+            self.assertIn("left alone", self.wrap(out, "--year", "2026", home=home).stderr)
+            self.assertFalse((out / "data.json").exists())  # refused before scanning
+            (out / "preview.html").unlink()
             self.assertEqual(self.wrap(out, "--preview", home=home).returncode, 1)  # nothing to show yet
             self.assertEqual(self.wrap(out, "--year", "2026", "--no-git", home=home).returncode, 0)
             data = json.loads((out / "data.json").read_text())

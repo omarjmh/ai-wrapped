@@ -106,11 +106,13 @@ fi
 
 # The command that makes a video of exactly these results, shown in the terminal and in the preview
 mkdir -p "$OUT_DIR"
-OUT_DIR="$(cd "$OUT_DIR" && pwd)"
+OUT_DIR="$(CDPATH= cd -- "$OUT_DIR" >/dev/null && pwd)"
 WHERE=""
 [[ "$OUT_DIR" != "$ROOT/output" ]] && WHERE=" --out-dir $(printf '%q' "$OUT_DIR")"
 VIDEO_CMD="./wrap.sh --video$WHERE"
 [[ "$DEMO" -eq 1 ]] && VIDEO_CMD="$VIDEO_CMD --demo"
+THEME_ARG=""   # kept apart: the preview page adds the theme picked there
+[[ "$THEME" != "editorial" ]] && THEME_ARG=" --theme $THEME"
 
 # The demo gets its own folder so it never overwrites your data.json
 [[ "$DEMO" -eq 1 ]] && OUT_DIR="$OUT_DIR/demo"
@@ -118,6 +120,10 @@ mkdir -p "$OUT_DIR"
 DATA="$OUT_DIR/data.json"
 if [[ -e "$DATA" ]] && ! grep -q '"headline_stats"' "$DATA"; then
   echo "ERROR: $DATA was not made by ai-wrapped, so it was left alone. Choose another --out-dir." >&2; exit 1
+fi
+
+if [[ "$MODE" == "preview" && -e "$OUT_DIR/preview.html" ]] && ! grep -q '<!-- made by ai-wrapped -->' "$OUT_DIR/preview.html" 2>/dev/null; then
+  echo "ERROR: $OUT_DIR/preview.html was not made by ai-wrapped, so it was left alone. Choose another --out-dir." >&2; exit 1
 fi
 
 if [[ "$DEMO" -eq 1 ]]; then
@@ -153,13 +159,14 @@ if [[ "$MODE" == "preview" ]]; then
     elif [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v xdg-open >/dev/null; then OPENER="xdg-open"
     fi
   fi
-  if [[ -n "$OPENER" ]] && "$OPENER" "$PAGE" >/dev/null 2>&1; then
-    echo "Playing in your browser: $PAGE"
+  if [[ -n "$OPENER" ]]; then
+    "$OPENER" "$PAGE" >/dev/null 2>&1 &   # some Linux openers wait until the browser closes
+    echo "Opening in your browser. If nothing appears, open this file: $PAGE"
   else
     echo "Open this file in your browser to play it: $PAGE"
   fi
-  [[ "$DEMO" -eq 1 ]] || echo "To change anything, edit $DATA and run ./wrap.sh --preview$WHERE"
-  echo "Want the video? $VIDEO_CMD"
+  [[ "$DEMO" -eq 1 ]] || echo "To change anything, edit $DATA and run ./wrap.sh --preview$WHERE$THEME_ARG"
+  echo "Want the video? $VIDEO_CMD$THEME_ARG"
   exit 0
 fi
 
